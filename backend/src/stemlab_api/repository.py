@@ -25,7 +25,7 @@ class TrackRepository(Protocol):
 class JobQueue(Protocol):
     """Cola de separaciones. Con Cloud Tasks (Fase 5), `claim` lo reemplaza la entrega HTTP."""
 
-    def enqueue(self, owner_id: str, track_id: str) -> None: ...
+    def enqueue(self, owner_id: str, track_id: str, requested: list[str]) -> None: ...
     def claim(self, abandoned_before: datetime, max_attempts: int) -> Job | None: ...
     def report(self, job: Job, progress: float) -> bool: ...
     def succeed(self, job: Job, engine: str, stems: list[str]) -> bool: ...
@@ -53,11 +53,17 @@ CREATE TABLE IF NOT EXISTS jobs (
     attempts INTEGER NOT NULL,
     engine TEXT,
     stems TEXT NOT NULL,
+    requested TEXT NOT NULL DEFAULT '["vocals", "drums", "bass"]',
     error TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
 """
+
+_ADD_REQUESTED = (
+    "ALTER TABLE jobs ADD COLUMN requested TEXT NOT NULL "
+    """DEFAULT '["vocals", "drums", "bass"]'"""
+)
 
 
 def _stamp(moment: datetime) -> str:
@@ -76,6 +82,10 @@ class SqliteTrackRepository:
         with self._connect() as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.executescript(_SCHEMA)
+            # Bases creadas antes de poder elegir pistas.
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(jobs)")}
+            if "requested" not in columns:
+                db.execute(_ADD_REQUESTED)
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
@@ -97,7 +107,13 @@ class SqliteTrackRepository:
     @staticmethod
     def _job(row: sqlite3.Row) -> Job:
         data = dict(row)
-        return Job(**{**data, "stems": json.loads(data["stems"])})
+        return Job(
+            **{
+                **data,
+                "stems": json.loads(data["stems"]),
+                "requested": json.loads(data["requested"]),
+            }
+        )
 
     def _with_jobs(self, db: sqlite3.Connection, owner_id: str, tracks: list[Track]) -> list[Track]:
         rows = db.execute("SELECT * FROM jobs WHERE owner_id = ?", (owner_id,)).fetchall()
@@ -192,17 +208,33 @@ class SqliteTrackRepository:
 
     # --- Cola de separaciones ---
 
-    def enqueue(self, owner_id: str, track_id: str) -> None:
-        """Crea el trabajo, o reinicia uno fallido. Si ya está en curso o hecho, no lo toca."""
+    def enqueue(self, owner_id: str, track_id: str, requested: list[str]) -> None:
+        """Crea el trabajo, o lo reinicia si falló o si terminó con otras pistas.
+
+        Si está en curso, o ya terminado con las mismas, no lo toca.
+        """
         now = _now()
         with self._connect() as db:
             db.execute(
-                """INSERT INTO jobs VALUES (?, ?, ?, 0, 0, NULL, '[]', NULL, ?, ?)
+                """INSERT INTO jobs (track_id, owner_id, status, progress, attempts, stems,
+                                     requested, created_at, updated_at)
+                   VALUES (?, ?, ?, 0, 0, '[]', ?, ?, ?)
                    ON CONFLICT (track_id) DO UPDATE SET
                      status = excluded.status, progress = 0, attempts = 0, error = NULL,
+                     requested = excluded.requested,
                      created_at = excluded.created_at, updated_at = excluded.updated_at
-                   WHERE jobs.status = ?""",
-                (track_id, owner_id, JobStatus.QUEUED, now, now, JobStatus.FAILED),
+                   WHERE jobs.status = ?
+                      OR (jobs.status = ? AND jobs.requested != excluded.requested)""",
+                (
+                    track_id,
+                    owner_id,
+                    JobStatus.QUEUED,
+                    json.dumps(requested),
+                    now,
+                    now,
+                    JobStatus.FAILED,
+                    JobStatus.SUCCEEDED,
+                ),
             )
 
     def claim(self, abandoned_before: datetime, max_attempts: int) -> Job | None:

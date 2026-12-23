@@ -4,17 +4,20 @@ import logging
 import subprocess
 import tempfile
 import wave
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 import numpy as np
 from stemlab_api import audio
-from stemlab_api.models import Job, Track
+from stemlab_api.models import REST_STEM, Job, Track
 from stemlab_api.repository import JobQueue, TrackRepository
 from stemlab_api.storage import Storage
 
 from .engine import Engine
 
 logger = logging.getLogger(__name__)
+
+ChooseEngine = Callable[[Sequence[str]], Engine]
 
 _DECODE_TIMEOUT = 300
 # El modelo ocupa casi todo el tiempo; el resto es escribir los stems.
@@ -26,7 +29,11 @@ class Cancelled(Exception):
 
 
 def process(
-    job: Job, engine: Engine, storage: Storage, tracks: TrackRepository, jobs: JobQueue
+    job: Job,
+    choose: ChooseEngine,
+    storage: Storage,
+    tracks: TrackRepository,
+    jobs: JobQueue,
 ) -> None:
     logged = -1
 
@@ -41,14 +48,20 @@ def process(
     track = tracks.get(job.owner_id, job.track_id)
     if track is None:
         raise Cancelled
+    engine = choose(job.requested)
     with storage.local_copy(track.source_key) as source:
         mix = _decode(source, track, engine.sample_rate)
     logger.info("audio leído track=%s, empieza el modelo", job.track_id)
     report(0)
-    stems = engine.separate(mix, lambda p: report(p * _SEPARATION_SHARE))
+    output = engine.separate(mix, lambda p: report(p * _SEPARATION_SHARE))
+    names = [*job.requested, REST_STEM]
+    stems = _select(mix, engine, output, job.requested)
+    del output
     try:
-        _save(track, engine, stems, storage, report)
-        if not jobs.succeed(job, engine.name, list(engine.stems)):
+        # Las pistas de una separación anterior pueden ser otras.
+        storage.delete_prefix(track.stems_prefix)
+        _save(track, names, stems, engine.sample_rate, storage, report)
+        if not jobs.succeed(job, engine.name, names):
             raise Cancelled
     except Cancelled:
         # Si se eliminó a mitad de la escritura, no dejar archivos huérfanos.
@@ -73,23 +86,42 @@ def _decode(path: Path, track: Track, sample_rate: int) -> np.ndarray:
     return np.nan_to_num(samples, nan=0.0, posinf=1.0, neginf=-1.0).astype(np.float32)
 
 
-def _save(track: Track, engine: Engine, stems: np.ndarray, storage: Storage, report) -> None:
+def _select(
+    mix: np.ndarray, engine: Engine, output: np.ndarray, requested: list[str]
+) -> np.ndarray:
+    """Las pistas pedidas y, al final, el resto.
+
+    El resto es la mezcla menos lo pedido, no la suma de lo que da el modelo: así todas las
+    pistas juntas reproducen la canción original.
+    """
+    chosen = output[[engine.stems.index(name) for name in requested]]
+    return np.concatenate([chosen, (mix - chosen.sum(axis=0))[None]])
+
+
+def _save(
+    track: Track,
+    names: list[str],
+    stems: np.ndarray,
+    sample_rate: int,
+    storage: Storage,
+    report: Callable[[float], None],
+) -> None:
     # Un stem puede superar el máximo aunque la mezcla no lo haga. Se atenúan todos por
     # igual para no recortar y conservar el equilibrio entre ellos.
     peak = float(np.abs(stems).max())
     if peak > 1:
         stems = stems / peak
     with tempfile.TemporaryDirectory() as folder:
-        for index, (name, samples) in enumerate(zip(engine.stems, stems, strict=True)):
+        for index, (name, samples) in enumerate(zip(names, stems, strict=True)):
             path = Path(folder) / f"{name}.wav"
-            write_wav(path, samples, engine.sample_rate)
+            write_wav(path, samples, sample_rate)
             storage.write_file(track.stem_key(name), path)
             path.unlink()
             storage.write(
                 track.stem_waveform_key(name),
                 audio.waveform_of(samples).model_dump_json().encode(),
             )
-            share = (index + 1) / len(engine.stems)
+            share = (index + 1) / len(names)
             report(_SEPARATION_SHARE + (1 - _SEPARATION_SHARE) * share)
 
 

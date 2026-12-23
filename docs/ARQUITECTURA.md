@@ -37,9 +37,11 @@ de ciclo de vida del bucket.
 
 ## Flujo de separación (implementado)
 
-1. `POST /v1/tracks/{id}/separate` encola. Repetirlo no duplica; tras un fallo, reintenta.
-2. El worker reserva el trabajo, separa e informa del progreso tras cada segmento del modelo.
-3. Guarda cada stem en WAV de 24 bits y 44,1 kHz, la frecuencia del modelo, con su forma de onda.
+1. `POST /v1/tracks/{id}/separate` encola con las pistas elegidas. Repetirlo no duplica; con
+   otras pistas, la rehace.
+2. El worker elige el modelo (el de seis stems solo si se pide guitarra o teclado), separa e informa del progreso tras cada segmento del modelo.
+3. Lo no elegido va a «Resto», que es la mezcla menos lo pedido: todo junto suma el original.
+   Guarda cada stem en WAV de 24 bits y 44,1 kHz, la frecuencia del modelo, con su forma de onda.
 4. El navegador consulta el estado y pide los stems con `GET /v1/tracks/{id}/stems`.
 
 Si un worker muere, otro retoma el trabajo a los 10 minutos, con un máximo de 3 intentos. Eliminar

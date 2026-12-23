@@ -7,9 +7,16 @@ const STYLES: Record<string, StemStyle> = {
   vocals: { label: "Voz", color: "--color-vocals" },
   drums: { label: "Batería", color: "--color-drums" },
   bass: { label: "Bajo", color: "--color-bass" },
-  other: { label: "Otros", color: "--color-other" },
+  guitar: { label: "Guitarra", color: "--color-guitar" },
+  piano: { label: "Teclado", color: "--color-piano" },
+  other: { label: "Resto", color: "--color-other" },
 };
 const ORDER = Object.keys(STYLES);
+
+/** Lo no elegido va junto en esta pista. */
+export const REST = "other";
+export const CHOICES = ORDER.filter((name) => name !== REST);
+export const DEFAULT_CHOICE = ["vocals", "drums", "bass"];
 
 /** Un modelo futuro puede traer stems que la interfaz aún no conoce. */
 export const stemStyle = (name: string): StemStyle =>

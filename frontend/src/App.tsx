@@ -30,6 +30,9 @@ export function App() {
     current?.separation?.status === "succeeded",
   );
 
+  const playingRef = useRef(false);
+  playingRef.current = player?.playing ?? false;
+
   const refresh = useCallback(async () => {
     setLoadError(null);
     try {
@@ -48,7 +51,8 @@ export function App() {
 
   const onReady = useCallback((track: Track) => {
     setTracks((all) => [track, ...(all ?? []).filter((t) => t.id !== track.id)]);
-    setCurrentId((id) => id ?? track.id);
+    // Abre la canción recién subida, salvo que haya otra sonando.
+    setCurrentId((id) => (id && playingRef.current ? id : track.id));
   }, []);
   const { uploads, add, dismiss, retry } = useUploads(limits, onReady);
 
@@ -85,13 +89,16 @@ export function App() {
     };
   }, [separating]);
 
-  const separate = async (track: Track) => {
+  /** Devuelve el mensaje de error, si lo hay. */
+  const separate = async (track: Track, stems: string[]): Promise<string | null> => {
     setSeparateError(null);
     try {
-      const next = await separateTrack(track.id);
+      const next = await separateTrack(track.id, stems);
       setTracks((all) => all?.map((t) => (t.id === next.id ? next : t)) ?? null);
+      return null;
     } catch (error) {
       setSeparateError((error as Error).message);
+      return (error as Error).message;
     }
   };
 
@@ -206,16 +213,19 @@ export function App() {
                 <p className="text-dim">{constraints}</p>
               </div>
             ) : (
-              <div className="flex-none tall:lg:min-h-0 tall:lg:flex-1">
+              <div className="min-w-0 flex-none lg:flex-1 tall:lg:min-h-0">
                 {current && player?.trackId === current.id ? (
                   player instanceof StemPlayer ? (
-                    <Studio key={current.id} track={current} player={player} />
+                    <Studio key={current.id} track={current}
+                      player={player}
+                      onSeparate={(stems) => separate(current, stems)}
+                    />
                   ) : (
                     <Original
                       key={current.id}
                       track={current}
                       player={player}
-                      onSeparate={() => separate(current)}
+                      onSeparate={(stems) => separate(current, stems)}
                       error={separateError}
                       offline={offline}
                     />

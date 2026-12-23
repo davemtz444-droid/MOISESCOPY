@@ -18,7 +18,7 @@ interface Props {
 
 // Alturas fijas: así los faders de todos los canales, máster incluido, quedan alineados.
 const CONTROLS =
-  "flex h-[6.25rem] w-full flex-none flex-col items-center justify-center gap-2 sm:h-14 sm:flex-row sm:gap-3";
+  "flex h-[6.25rem] w-full flex-none flex-col items-center justify-center gap-2 sm:h-14 sm:flex-row sm:gap-1.5";
 const FOOTER =
   "flex h-16 w-full flex-none flex-col items-center sm:h-10 sm:flex-row sm:justify-center sm:gap-1";
 
@@ -77,7 +77,7 @@ function Strip({
   return (
     <section
       aria-label={`Canal ${label}`}
-      className="flex min-w-0 flex-1 flex-col items-center gap-2.5 rounded-lg bg-panel px-1.5 pt-0 pb-2.5 sm:px-3"
+      className="flex min-w-[4.25rem] flex-1 flex-col items-center gap-2.5 rounded-lg bg-panel px-1.5 pb-2.5 sm:min-w-[7.25rem] sm:px-1.5"
     >
       <div className="h-1 w-full flex-none rounded-b-sm" style={{ background: `var(${color})` }} />
       <h3
@@ -92,7 +92,7 @@ function Strip({
 
 export function Console({ player, mix, onChannel, onMaster, onDownload, onReset }: Props) {
   return (
-    <div className="flex h-full gap-1.5 sm:gap-2">
+    <div className="flex h-full gap-1.5 overflow-x-auto sm:gap-2">
       {player.stems.map(({ name }) => {
         const channel = mix.channels[name]!;
         const { label, color } = stemStyle(name);

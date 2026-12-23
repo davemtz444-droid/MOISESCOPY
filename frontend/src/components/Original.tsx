@@ -4,13 +4,15 @@ import type { Track } from "../lib/api";
 import { describeAudio } from "../lib/format";
 import type { OriginalPlayer } from "../lib/player";
 import { usePosition } from "../lib/usePlayer";
+import { CHOICES, DEFAULT_CHOICE } from "../lib/stems";
+import { StemPicker } from "./StemPicker";
 import { Transport } from "./Transport";
 import { Waveform } from "./Waveform";
 
 interface Props {
   track: Track;
   player: OriginalPlayer;
-  onSeparate: () => void;
+  onSeparate: (stems: string[]) => void;
   error: string | null;
   /** Se dejó de recibir el progreso. */
   offline: boolean;
@@ -79,6 +81,22 @@ export function Original({ track, player, onSeparate, error, offline }: Props) {
   );
 }
 
+const CHOICE_KEY = "stemlab.stems";
+
+/** La última selección sirve de punto de partida para la siguiente canción. */
+function lastChoice(): string[] {
+  try {
+    const saved = JSON.parse(localStorage.getItem(CHOICE_KEY) ?? "null");
+    if (Array.isArray(saved)) {
+      const valid = CHOICES.filter((name) => saved.includes(name));
+      if (valid.length > 0) return valid;
+    }
+  } catch {
+    // Dato dañado: se usa la selección habitual.
+  }
+  return DEFAULT_CHOICE;
+}
+
 /** Tiempo restante según el ritmo medido, no una cifra fija. */
 function useRemaining(progress: number): string | null {
   const start = useRef<{ at: number; progress: number } | null>(null);
@@ -104,6 +122,7 @@ function useRemaining(progress: number): string | null {
 
 function SeparationPanel({ track, onSeparate, error, offline }: Omit<Props, "player">) {
   const job = track.separation;
+  const [stems, setStems] = useState(() => job?.requested ?? lastChoice());
   const active = job?.status === "queued" || job?.status === "processing";
   const failure = error ?? (job?.status === "failed" ? job.error : null);
   const remaining = useRemaining(job?.status === "processing" ? job.progress : 0);
@@ -141,15 +160,21 @@ function SeparationPanel({ track, onSeparate, error, offline }: Omit<Props, "pla
       ) : (
         <>
           <div className="min-w-0 flex-1 basis-72">
-            <h2 className="text-lg font-semibold">Separa esta canción en cuatro pistas</h2>
-            <p
-              role={failure ? "alert" : undefined}
-              className={`mt-1 text-sm ${failure ? "text-alert" : "text-dim"}`}
-            >
-              {failure ?? "Voz, batería, bajo y otros, cada una con su fader en la consola."}
-            </p>
+            <h2 className="mb-3 text-lg font-semibold">¿Qué pistas quieres por separado?</h2>
+            <StemPicker value={stems} onChange={setStems} />
+            {failure && (
+              <p role="alert" className="mt-2 text-sm text-alert">
+                {failure}
+              </p>
+            )}
           </div>
-          <button type="button" className="btn btn-primary" onClick={onSeparate}>
+          <button type="button" className="btn btn-primary disabled:opacity-50"
+            disabled={stems.length === 0}
+            onClick={() => {
+              localStorage.setItem(CHOICE_KEY, JSON.stringify(stems));
+              onSeparate(stems);
+            }}
+          >
             {failure ? "Reintentar" : "Separar canción"}
           </button>
         </>

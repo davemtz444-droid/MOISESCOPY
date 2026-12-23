@@ -17,6 +17,8 @@ export interface Track {
 export interface Separation {
   status: "queued" | "processing" | "succeeded" | "failed";
   progress: number;
+  /** Las pistas pedidas, sin contar el resto. */
+  requested: string[];
   stems: string[];
   error: string | null;
 }
@@ -89,9 +91,6 @@ export const getWaveform = (id: string) => request<WaveformData>(`/v1/tracks/${i
 export const deleteTrack = (id: string) =>
   request<void>(`/v1/tracks/${id}`, { method: "DELETE" });
 
-export const separateTrack = (id: string) =>
-  request<Track>(`/v1/tracks/${id}/separate`, { method: "POST" });
-
 export async function getStems(id: string): Promise<Stem[]> {
   const stems = await request<Stem[]>(`/v1/tracks/${id}/stems`);
   return stems.map((stem) => ({
@@ -107,6 +106,9 @@ const post = <T>(path: string, body?: unknown) =>
     headers: body ? { "Content-Type": "application/json" } : undefined,
     body: body ? JSON.stringify(body) : undefined,
   });
+
+export const separateTrack = (id: string, stems: string[]) =>
+  post<Track>(`/v1/tracks/${id}/separate`, { stems });
 
 export interface MixSettings {
   channels: Record<string, { gain: number; pan: number }>;

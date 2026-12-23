@@ -15,8 +15,8 @@ from stemlab_api.models import Job
 from stemlab_api.repository import SqliteTrackRepository
 from stemlab_api.storage import Storage, open_local
 
-from .engine import ENGINES, Engine
-from .process import Cancelled, process
+from .engine import EnginePool
+from .process import Cancelled, ChooseEngine, process
 
 logger = logging.getLogger("stemlab_worker")
 
@@ -28,19 +28,20 @@ ABANDONED = timedelta(minutes=10)
 class WorkerSettings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="STEMLAB_WORKER_", env_file=".env", extra="ignore")
 
-    engine: str = "htdemucs"
     models_dir: Path = Path("./models")
     poll_seconds: float = 1
 
 
-def run_next(engine: Engine, storage: Storage, repository: SqliteTrackRepository) -> Job | None:
+def run_next(
+    choose: ChooseEngine, storage: Storage, repository: SqliteTrackRepository
+) -> Job | None:
     """Procesa un trabajo. Devuelve None si la cola está vacía."""
     job = repository.claim(datetime.now(UTC) - ABANDONED, MAX_ATTEMPTS)
     if job is None:
         return None
     logger.info("separando track=%s intento=%d", job.track_id, job.attempts)
     try:
-        process(job, engine, storage, repository, repository)
+        process(job, choose, storage, repository, repository)
         logger.info("terminado track=%s", job.track_id)
     except Cancelled:
         logger.info("cancelado track=%s", job.track_id)
@@ -61,8 +62,8 @@ def main() -> None:
             "Arranca antes la API y copia .env.example a .env."
         )
     storage, repository = open_local(shared)
-    logger.info("cargando el motor %s", settings.engine)
-    engine = ENGINES[settings.engine](settings.models_dir)
+    engines = EnginePool(settings.models_dir)
+    engines(["vocals"])  # El habitual se carga ya; el otro, cuando se pida.
     # En local hay un solo worker: lo que siga en curso es de una sesión anterior.
     if resumed := repository.requeue_interrupted():
         logger.info("separaciones interrumpidas que se retoman: %d", resumed)
@@ -72,7 +73,7 @@ def main() -> None:
         signal.signal(name, lambda *_: stop.set())
     logger.info("esperando trabajos")
     while not stop.is_set():
-        if run_next(engine, storage, repository) is None:
+        if run_next(engines, storage, repository) is None:
             stop.wait(settings.poll_seconds)
 
 

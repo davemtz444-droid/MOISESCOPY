@@ -1,10 +1,9 @@
 """Contrato de los motores de separación.
 
-Añadir un modelo es implementar `Engine` y registrarlo en `ENGINES`. La cola, el
-almacenamiento, la API y la interfaz leen de aquí los nombres de los stems.
+Añadir un modelo es implementar `Engine` y añadirlo al catálogo de `EnginePool`.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Protocol
 
@@ -26,10 +25,23 @@ class Engine(Protocol):
         ...
 
 
-def _htdemucs(models_dir: Path) -> Engine:
-    from .htdemucs import HTDemucsEngine
+class EnginePool:
+    """Elige el modelo según las pistas pedidas y lo carga la primera vez que hace falta."""
 
-    return HTDemucsEngine(models_dir)
+    def __init__(self, models_dir: Path):
+        from .htdemucs import FOUR_STEMS, SIX_STEMS
 
+        self._models_dir = models_dir
+        # Por orden de preferencia: el de cuatro separa mejor voz, batería y bajo.
+        self._catalog = (FOUR_STEMS, SIX_STEMS)
+        self._loaded: dict[str, Engine] = {}
 
-ENGINES: dict[str, Callable[[Path], Engine]] = {"htdemucs": _htdemucs}
+    def __call__(self, requested: Sequence[str]) -> Engine:
+        from .htdemucs import HTDemucsEngine
+
+        for weights in self._catalog:
+            if set(requested) <= set(weights.stems):
+                if weights.name not in self._loaded:
+                    self._loaded[weights.name] = HTDemucsEngine(weights, self._models_dir)
+                return self._loaded[weights.name]
+        raise ValueError(f"Ningún modelo separa {', '.join(requested)}")

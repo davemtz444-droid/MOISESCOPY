@@ -1,4 +1,4 @@
-import { Share } from "lucide-react";
+import { ListMusic, Share } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { getStems, type Track } from "../lib/api";
 import { describeAudio } from "../lib/format";
@@ -8,13 +8,23 @@ import { stemStyle } from "../lib/stems";
 import { usePosition } from "../lib/usePlayer";
 import { Console } from "./Console";
 import { ExportDialog } from "./ExportDialog";
+import { StemsDialog } from "./StemsDialog";
 import { Transport } from "./Transport";
 import { type Lane, Waveform } from "./Waveform";
 
 /** Canción separada: pistas arriba, consola abajo. */
-export function Studio({ track, player }: { track: Track; player: StemPlayer }) {
+export function Studio({
+  track,
+  player,
+  onSeparate,
+}: {
+  track: Track;
+  player: StemPlayer;
+  onSeparate: (stems: string[]) => Promise<string | null>;
+}) {
   const names = track.separation?.stems ?? [];
   const { mix, setChannel, setMaster, reset } = useMix(track.id, names);
+  const [choosing, setChoosing] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [downloadError, setDownloadError] = useState<string | null>(null);
 
@@ -48,7 +58,7 @@ export function Studio({ track, player }: { track: Track; player: StemPlayer }) 
   return (
     <div className="flex h-full flex-col gap-3">
       <section aria-label="Pistas" className="flex min-h-0 flex-1 flex-col gap-3 bg-panel px-4 py-4 sm:rounded-lg sm:px-5">
-        <StudioTimeline track={track} player={player} lanes={lanes} onExport={() => setExporting(true)} />
+        <StudioTimeline track={track} player={player} lanes={lanes} onExport={() => setExporting(true)} onChoose={() => setChoosing(true)} />
       </section>
       {downloadError && (
         <p role="alert" className="px-4 text-sm text-alert">
@@ -67,6 +77,9 @@ export function Studio({ track, player }: { track: Track; player: StemPlayer }) 
           />
         )}
       </section>
+      {choosing && (
+        <StemsDialog track={track} onSeparate={onSeparate} onClose={() => setChoosing(false)} />
+      )}
       {exporting && (
         <ExportDialog track={track} mix={mix} onClose={() => setExporting(false)} />
       )}
@@ -80,11 +93,13 @@ function StudioTimeline({
   player,
   lanes,
   onExport,
+  onChoose,
 }: {
   track: Track;
   player: StemPlayer;
   lanes: Lane[];
   onExport: () => void;
+  onChoose: () => void;
 }) {
   const position = usePosition(player);
   return (
@@ -95,6 +110,16 @@ function StudioTimeline({
         position={position}
         subtitle={player.buffering ? "Cargando audio" : track.audio ? describeAudio(track.audio) : ""}
       >
+        <button
+          type="button"
+          className="btn btn-quiet px-3 sm:px-4"
+          onClick={onChoose}
+          aria-label="Cambiar pistas"
+          title="Cambiar pistas"
+        >
+          <ListMusic size={18} />
+          <span className="hidden xl:inline">Cambiar pistas</span>
+        </button>
         <button
           type="button"
           className="btn btn-quiet px-3 sm:px-4"

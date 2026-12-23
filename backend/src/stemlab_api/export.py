@@ -21,7 +21,14 @@ _COPY_BYTES = 1 << 20
 # Margen al atenuar, para que el redondeo no roce el máximo.
 _CEILING = 10 ** (-0.1 / 20)
 
-STEM_LABELS = {"vocals": "Voz", "drums": "Batería", "bass": "Bajo", "other": "Otros"}
+STEM_LABELS = {
+    "vocals": "Voz",
+    "drums": "Batería",
+    "bass": "Bajo",
+    "guitar": "Guitarra",
+    "piano": "Teclado",
+    "other": "Resto",
+}
 
 
 def file_name(title: str, suffix: str) -> str:

@@ -1,4 +1,5 @@
 import io
+import sqlite3
 import subprocess
 import wave
 import zipfile
@@ -10,28 +11,33 @@ import pytest
 from fastapi.testclient import TestClient
 from stemlab_api.config import Settings
 from stemlab_api.main import create_app
+from stemlab_api.repository import SqliteTrackRepository
 from stemlab_api.storage import open_local
 
+from stemlab_worker.engine import EnginePool
 from stemlab_worker.main import run_next
 from stemlab_worker.process import write_wav
 
 MODELS = Path(__file__).parent.parent / "models"
 
 
+VOICE = {"stems": ["vocals"]}
+
+
 class SplitEngine:
     """Doble de prueba para la cola y los archivos; no es un separador."""
 
     name = "doble"
-    stems = ("a", "b")
+    stems = ("other", "vocals")
     sample_rate = 44100
 
-    def __init__(self, gains=(0.75, 0.25), before=lambda: None):
-        self.gains, self.before = gains, before
+    def __init__(self, gain=0.75, before=lambda: None):
+        self.gain, self.before = gain, before
 
     def separate(self, mix, on_progress):
         self.before()
         on_progress(0.5)
-        return np.stack([mix * gain for gain in self.gains])
+        return np.stack([mix * 0, mix * self.gain])
 
 
 @pytest.fixture
@@ -59,7 +65,7 @@ def track(world, tmp_path):
 
 
 def run(world, engine):
-    return run_next(engine, world.storage, world.repository)
+    return run_next(lambda _: engine, world.storage, world.repository)
 
 
 def read_wav(data):
@@ -74,12 +80,12 @@ def read_wav(data):
 def test_full_cycle(world, track):
     assert world.get(track).json()["separation"] is None
     assert world.get(f"{track}/stems").json()["error"]["code"] == "not_separated"
-    response = world.post(f"{track}/separate")
+    response = world.post(f"{track}/separate", json=VOICE)
     assert response.status_code == 202
     assert response.json()["separation"]["status"] == "queued"
     run(world, SplitEngine())
     job = world.get("/v1/tracks").json()[0]["separation"]
-    assert (job["status"], job["progress"], job["stems"]) == ("succeeded", 1, ["a", "b"])
+    assert (job["status"], job["progress"], job["stems"]) == ("succeeded", 1, ["vocals", "other"])
 
     stems = world.get(f"{track}/stems").json()
     params, samples = read_wav(world.get(stems[0]["playback"]["url"]).content)
@@ -88,47 +94,47 @@ def test_full_cycle(world, track):
     assert np.abs(samples).max() == pytest.approx(0.45, abs=0.02)
     assert max(stems[0]["waveform"]["peak"]) == pytest.approx(0.45, abs=0.02)
     disposition = world.get(stems[0]["download"]["url"]).headers["content-disposition"]
-    assert "attachment" in disposition and "Canci%C3%B3n%20-%20a.wav" in disposition
+    assert "attachment" in disposition and "Canci%C3%B3n%20-%20Voz.wav" in disposition
     renamed = stems[0]["download"]["url"].replace("filename=Canci", "filename=Otra")
     assert world.get(renamed).status_code == 403
 
 
 def test_loud_stems_keep_their_balance(world, track):
-    world.post(f"{track}/separate")
-    run(world, SplitEngine(gains=(4, 1)))
+    world.post(f"{track}/separate", json=VOICE)
+    run(world, SplitEngine(gain=4))
     stems = world.get(f"{track}/stems").json()
     loud, soft = (np.abs(read_wav(world.get(s["playback"]["url"]).content)[1]).max() for s in stems)
     assert loud == pytest.approx(1, abs=1e-4)
-    assert loud / soft == pytest.approx(4, abs=0.01)
+    assert loud / soft == pytest.approx(4 / 3, abs=0.01)
 
 
 def test_requesting_twice_does_not_duplicate(world, track):
-    world.post(f"{track}/separate")
-    world.post(f"{track}/separate")
+    world.post(f"{track}/separate", json=VOICE)
+    world.post(f"{track}/separate", json=VOICE)
     assert run(world, SplitEngine())
-    assert world.post(f"{track}/separate").json()["separation"]["status"] == "succeeded"
+    assert world.post(f"{track}/separate", json=VOICE).json()["separation"]["status"] == "succeeded"
     assert run(world, SplitEngine()) is None
 
 
 def test_failure_is_reported_and_can_be_retried(world, track):
-    world.post(f"{track}/separate")
+    world.post(f"{track}/separate", json=VOICE)
     run(world, SplitEngine(before=lambda: 1 / 0))
     job = world.get(track).json()["separation"]
     assert job["status"] == "failed" and "No se pudo separar" in job["error"]
-    assert world.post(f"{track}/separate").json()["separation"]["status"] == "queued"
+    assert world.post(f"{track}/separate", json=VOICE).json()["separation"]["status"] == "queued"
     run(world, SplitEngine())
     assert world.get(track).json()["separation"]["status"] == "succeeded"
 
 
 def test_deleting_cancels_and_leaves_nothing(world, track):
-    world.post(f"{track}/separate")
+    world.post(f"{track}/separate", json=VOICE)
     run(world, SplitEngine(before=lambda: world.delete(track)))
     assert world.get(track).status_code == 404
     assert [p for p in world.root.rglob("*") if p.is_file()] == []
 
 
 def test_dead_worker_is_replaced_and_cannot_overwrite(world, track):
-    world.post(f"{track}/separate")
+    world.post(f"{track}/separate", json=VOICE)
     queue, now = world.repository, datetime.now(UTC)
     first = queue.claim(now - timedelta(minutes=10), 2)
     assert queue.claim(now - timedelta(minutes=10), 2) is None
@@ -141,9 +147,9 @@ def test_dead_worker_is_replaced_and_cannot_overwrite(world, track):
     assert world.get(track).json()["separation"]["status"] == "failed"
 
 
-def separated(world, track, gains=(0.75, 0.25)):
-    world.post(f"{track}/separate")
-    run(world, SplitEngine(gains))
+def separated(world, track, gain=0.75):
+    world.post(f"{track}/separate", json=VOICE)
+    run(world, SplitEngine(gain))
     urls = [s["playback"]["url"] for s in world.get(f"{track}/stems").json()]
     return [read_wav(world.get(url).content)[1] for url in urls]
 
@@ -162,7 +168,7 @@ def test_zip_contains_the_exact_stems(world, track):
     assert "Canci%C3%B3n%20-%20pistas.zip" in response.headers["content-disposition"]
     with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
         assert archive.testzip() is None
-        assert archive.namelist() == ["Canción - a.wav", "Canción - b.wav"]
+        assert archive.namelist() == ["Canción - Voz.wav", "Canción - Resto.wav"]
         stems = world.get(f"{track}/stems").json()
         for stem, name in zip(stems, archive.namelist(), strict=True):
             assert archive.read(name) == world.get(stem["playback"]["url"]).content
@@ -173,7 +179,7 @@ def test_mix_applies_gain_pan_and_master(world, track):
     result = export_mix(
         world,
         track,
-        channels={"a": {"gain": 0.5, "pan": -1}, "b": {"gain": 1.2, "pan": 0}},
+        channels={"vocals": {"gain": 0.5, "pan": -1}, "other": {"gain": 1.2, "pan": 0}},
         master=0.8,
     )
     assert result["attenuation_db"] == 0
@@ -188,8 +194,8 @@ def test_mix_applies_gain_pan_and_master(world, track):
 
 
 def test_loud_mix_is_lowered_instead_of_clipped(world, track):
-    a, _ = separated(world, track, gains=(1.5, 0.1))
-    result = export_mix(world, track, channels={"a": {"gain": 2}}, master=1)
+    a, _ = separated(world, track, gain=1.5)
+    result = export_mix(world, track, channels={"vocals": {"gain": 2}}, master=1)
     expected = 20 * np.log10(np.abs(a).max() * 2) + 0.1
     assert result["attenuation_db"] == pytest.approx(expected, abs=0.06)
     _, mixed = read_wav(world.get(result["download"]["url"]).content)
@@ -199,16 +205,21 @@ def test_loud_mix_is_lowered_instead_of_clipped(world, track):
 def test_mix_rejects_bad_requests(world, track):
     separated(world, track)
     url = f"{track}/exports/mix"
-    silent = world.post(url, json={"channels": {"a": {"gain": 0}}})
+    silent = world.post(url, json={"channels": {"vocals": {"gain": 0}}})
     assert silent.json()["error"]["code"] == "silent"
-    for channels in ({}, {"zz": {"gain": 1}}, {"a": {"gain": 9}}, {"a": {"gain": 1, "pan": 2}}):
+    for channels in (
+        {},
+        {"zz": {"gain": 1}},
+        {"vocals": {"gain": 9}},
+        {"vocals": {"gain": 1, "pan": 2}},
+    ):
         assert world.post(url, json={"channels": channels}).status_code in (400, 422)
 
 
 def test_export_links_are_bound_to_their_content(world, track):
     separated(world, track)
-    url = export_mix(world, track, channels={"a": {"gain": 1}})["download"]["url"]
-    assert world.get(url.replace("%22a%22", "%22b%22")).status_code == 403
+    url = export_mix(world, track, channels={"vocals": {"gain": 1}})["download"]["url"]
+    assert world.get(url.replace("%22vocals%22", "%22other%22")).status_code == 403
     assert world.get(url.replace("/mix?", "/zip?")).status_code == 403
     assert world.get(url.split("?")[0]).status_code == 403
     world.delete(track)
@@ -216,7 +227,7 @@ def test_export_links_are_bound_to_their_content(world, track):
 
 
 def test_restarting_resumes_interrupted_work(world, track):
-    world.post(f"{track}/separate")
+    world.post(f"{track}/separate", json=VOICE)
     queue = world.repository
     queue.claim(datetime.now(UTC) - timedelta(minutes=10), 3)
     assert run(world, SplitEngine()) is None
@@ -231,12 +242,66 @@ def test_wav_header_is_44_bytes(tmp_path):
     assert data[36:40] == b"data" and len(data) == 44 + 100 * 6
 
 
+def test_all_tracks_together_are_the_original(world, track):
+    voice, rest = separated(world, track)
+    original = subprocess.run(
+        ["ffmpeg", "-v", "error", "-i", str(next(world.root.rglob("source.flac")))]
+        + ["-ar", "44100", "-f", "f32le", "-"],
+        capture_output=True,
+        check=True,
+    ).stdout
+    expected = np.frombuffer(original, "<f4")
+    assert np.abs((voice + rest)[0] - expected).max() < 1e-6
+
+
+def test_choosing_other_tracks_separates_again(world, track):
+    separated(world, track)
+    world.post(f"{track}/separate", json=VOICE)
+    assert run(world, SplitEngine()) is None  # Las mismas: no se repite.
+
+    class SixEngine(SplitEngine):
+        stems = ("other", "guitar", "piano", "vocals")
+
+        def separate(self, mix, on_progress):
+            return np.stack([mix * gain for gain in (0.1, 0.2, 0.3, 0.4)])
+
+    choice = {"stems": ["piano", "guitar", "piano"]}
+    job = world.post(f"{track}/separate", json=choice).json()["separation"]
+    assert (job["status"], job["requested"]) == ("queued", ["guitar", "piano"])
+    run(world, SixEngine())
+    assert world.get(track).json()["separation"]["stems"] == ["guitar", "piano", "other"]
+    assert not list(world.root.rglob("stems/vocals.*"))
+    peaks = [max(s["waveform"]["peak"]) for s in world.get(f"{track}/stems").json()]
+    assert peaks == pytest.approx([0.12, 0.18, 0.3], abs=0.01)
+
+
+def test_rejects_unknown_tracks(world, track):
+    for stems in ([], ["flauta"], ["other"]):
+        assert world.post(f"{track}/separate", json={"stems": stems}).status_code == 422
+
+
+def test_databases_from_before_choosing_tracks_still_open(world, track, tmp_path):
+    separated(world, track)
+    database = world.root.parent / "stemlab.db"
+    with sqlite3.connect(database) as db:
+        db.execute("ALTER TABLE jobs DROP COLUMN requested")
+    SqliteTrackRepository(database)
+    job = world.get(track).json()["separation"]
+    assert (job["status"], job["requested"]) == ("succeeded", ["vocals", "drums", "bass"])
+
+
+@pytest.mark.skipif(len(list(MODELS.glob("*.th"))) < 2, reason="faltan los pesos")
+def test_the_pool_picks_a_model_that_has_the_tracks():
+    pool = EnginePool(MODELS)
+    assert pool(["vocals", "bass"]).name == "htdemucs"
+    assert pool(["vocals", "guitar"]).name == "htdemucs_6s"
+    assert pool(["vocals"]) is pool(["drums"])
+
+
 @pytest.mark.skipif(not list(MODELS.glob("*.th")), reason="faltan los pesos: arranca el worker")
 def test_htdemucs_separates_bass_from_the_rest(world, track):
-    from stemlab_worker.htdemucs import HTDemucsEngine
-
-    world.post(f"{track}/separate")
-    run(world, HTDemucsEngine(MODELS))
+    world.post(f"{track}/separate", json={"stems": ["bass", "drums", "vocals"]})
+    run_next(EnginePool(MODELS), world.storage, world.repository)
     stems = {s["name"]: s for s in world.get(f"{track}/stems").json()}
     assert set(stems) == {"vocals", "drums", "bass", "other"}
 

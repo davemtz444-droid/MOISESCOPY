@@ -18,6 +18,9 @@ of the weights is not clear», porque el entrenamiento usó MUSDB18, que
 
 ## Plan
 
+La app usa HTDemucs, y HTDemucs 6s solo cuando se pide guitarra o teclado. Según sus autores, la
+guitarra es aceptable y el piano «not working great».
+
 HTDemucs sirve para desarrollar y evaluar (Fase 2). **Antes de cobrar o abrir al público** hay que
 elegir una salida:
 

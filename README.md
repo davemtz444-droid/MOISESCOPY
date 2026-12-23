@@ -3,8 +3,8 @@
 Plataforma web de separación musical con IA. Proyecto independiente: no comparte código,
 infraestructura ni datos con ningún otro.
 
-**Estado:** funciona en local. Se suben canciones, se separan de verdad en voz, batería, bajo y
-otros con HTDemucs, y se mezclan en una consola con faders. Todavía no hay cuentas ni nube.
+**Estado:** funciona en local. Se suben canciones, se eligen las pistas (voz, batería, bajo,
+guitarra o teclado), se separan de verdad con HTDemucs y se mezclan en una consola con faders. Todavía no hay cuentas ni nube.
 
 > Los pesos de HTDemucs no tienen licencia comercial clara. Lee
 > [modelos y licencias](docs/MODELOS-Y-LICENCIAS.md) antes de publicar o cobrar.
@@ -35,7 +35,8 @@ uv sync
 uv run uvicorn stemlab_api.main:create_app --factory --port 8000 --no-access-log
 ```
 
-Terminal 2, worker de separación. La primera vez descarga 80 MB de pesos y verifica su checksum:
+Terminal 2, worker de separación. Descarga cada modelo la primera vez que hace
+falta y verifica su checksum:
 
 ```bash
 cd worker
@@ -87,7 +88,7 @@ backend/src/stemlab_api/
   repository.py   contrato de persistencia + versión SQLite
   routes/         endpoints REST
 worker/src/stemlab_worker/
-  engine.py       contrato y registro de motores
+  engine.py       contrato y elección del motor
   htdemucs.py     motor HTDemucs
   process.py      un trabajo: leer, separar y guardar
   main.py         bucle que toma trabajos de la cola

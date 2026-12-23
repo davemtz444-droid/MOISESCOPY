@@ -9,6 +9,7 @@ from ..models import (
     Limits,
     MixExport,
     MixRequest,
+    SeparateRequest,
     SignedRequest,
     Stem,
     Track,
@@ -64,8 +65,10 @@ def get_playback(track_id: str, user: CurrentUser, service: Service) -> SignedRe
 
 
 @router.post("/tracks/{track_id}/separate", status_code=202)
-def separate_track(track_id: str, user: CurrentUser, service: Service) -> Track:
-    return service.separate(user, track_id)
+def separate_track(
+    track_id: str, user: CurrentUser, service: Service, body: SeparateRequest | None = None
+) -> Track:
+    return service.separate(user, track_id, body or SeparateRequest())
 
 
 @router.get("/tracks/{track_id}/stems")

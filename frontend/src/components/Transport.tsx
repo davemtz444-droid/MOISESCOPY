@@ -16,7 +16,7 @@ export function Transport({ track, player, position, subtitle, children }: Props
   const action = player.playing ? "Pausar" : "Reproducir";
   return (
     <>
-      <div className="flex items-center gap-4">
+      <div className="flex items-center gap-2.5 sm:gap-4">
         <button
           type="button"
           onClick={player.toggle}

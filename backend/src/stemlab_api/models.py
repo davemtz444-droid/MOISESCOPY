@@ -27,6 +27,25 @@ class JobStatus(StrEnum):
     FAILED = "failed"
 
 
+class StemChoice(StrEnum):
+    """Pistas que se pueden pedir. Lo no elegido va junto en `REST_STEM`."""
+
+    VOCALS = "vocals"
+    DRUMS = "drums"
+    BASS = "bass"
+    GUITAR = "guitar"
+    PIANO = "piano"
+
+
+REST_STEM = "other"
+
+
+class SeparateRequest(BaseModel):
+    stems: list[StemChoice] = Field(
+        default=[StemChoice.VOCALS, StemChoice.DRUMS, StemChoice.BASS], min_length=1, max_length=5
+    )
+
+
 class Job(BaseModel):
     """Separación de una canción. Hay como máximo una por canción."""
 
@@ -36,6 +55,7 @@ class Job(BaseModel):
     progress: float = 0
     attempts: int = Field(default=0, exclude=True)
     engine: str | None = None
+    requested: list[str] = []
     stems: list[str] = []
     error: str | None = None
     created_at: datetime
@@ -67,6 +87,10 @@ class Track(BaseModel):
     @property
     def waveform_key(self) -> str:
         return f"{self.prefix}/waveform.json"
+
+    @property
+    def stems_prefix(self) -> str:
+        return f"{self.prefix}/stems"
 
     def stem_key(self, stem: str) -> str:
         return f"{self.prefix}/stems/{stem}.wav"

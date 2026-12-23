@@ -18,8 +18,10 @@ from .models import (
     Limits,
     MixExport,
     MixRequest,
+    SeparateRequest,
     SignedRequest,
     Stem,
+    StemChoice,
     Track,
     TrackStatus,
     Waveform,
@@ -144,10 +146,12 @@ class TrackService:
             track.source_key, self._settings.playback_url_ttl_seconds
         )
 
-    def separate(self, user: User, track_id: str) -> Track:
-        """Encola la separación. Repetirlo no duplica el trabajo; tras un fallo, reintenta."""
+    def separate(self, user: User, track_id: str, request: SeparateRequest) -> Track:
+        """Encola la separación. Repetirlo no duplica el trabajo; con otras pistas, la rehace."""
         self._ready(user, track_id)
-        self._jobs.enqueue(user.id, track_id)
+        # Orden fijo y sin repetidos: así dos peticiones iguales se reconocen.
+        requested = [stem.value for stem in StemChoice if stem in request.stems]
+        self._jobs.enqueue(user.id, track_id, requested)
         return self.get(user, track_id)
 
     def stems(self, user: User, track_id: str) -> list[Stem]:
