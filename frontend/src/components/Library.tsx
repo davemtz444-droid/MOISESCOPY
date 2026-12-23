@@ -1,6 +1,7 @@
 import { AudioLines, Play, Trash2 } from "lucide-react";
-import type { Track } from "../lib/api";
-import { describeAudio, formatSize, formatTime } from "../lib/format";
+import type { Separation, Track } from "../lib/api";
+import { formatTime } from "../lib/format";
+import { Mark } from "./Mark";
 
 interface Props {
   tracks: Track[];
@@ -10,42 +11,60 @@ interface Props {
   onDelete: (track: Track) => void;
 }
 
+function statusText(job: Separation | null): string {
+  switch (job?.status) {
+    case "queued":
+      return "En espera";
+    case "processing":
+      return `Separando ${Math.round(job.progress * 100)} %`;
+    case "succeeded":
+      return `${job.stems.length} pistas`;
+    case "failed":
+      return "No se pudo separar";
+    default:
+      return "Sin separar";
+  }
+}
+
 export function Library({ tracks, currentId, playing, onSelect, onDelete }: Props) {
   return (
     <ul>
       {tracks.map((track) => {
         const current = track.id === currentId;
+        const job = track.separation;
         return (
           <li
             key={track.id}
-            className={`flex items-center rounded-lg pr-2 transition-colors ${
-              current ? "bg-panel" : "hover:bg-panel/60"
+            className={`group flex items-center rounded-lg transition-colors ${
+              current ? "bg-raised" : "hover:bg-raised/50"
             }`}
           >
             <button
               type="button"
               onClick={() => onSelect(track)}
               aria-current={current || undefined}
-              className="grid min-h-16 min-w-0 flex-1 grid-cols-[1.25rem_minmax(0,1fr)_auto] items-center gap-x-4 rounded-lg px-4 text-left md:grid-cols-[1.25rem_minmax(0,1fr)_12rem_5rem_4rem]"
+              className="grid min-h-16 min-w-0 flex-1 grid-cols-[1.25rem_minmax(0,1fr)_auto] items-center gap-x-3 rounded-lg pr-1 pl-3 text-left"
             >
               {current && playing ? (
                 <AudioLines size={18} aria-label="Reproduciendo" />
+              ) : job?.status === "succeeded" ? (
+                <Mark width={18} />
               ) : (
                 <Play size={16} className="text-dim" aria-hidden />
               )}
               <span className="min-w-0">
-                <span className="block truncate font-medium">{track.title}</span>
-                <span className="block truncate text-sm text-dim md:hidden">
-                  {track.audio && describeAudio(track.audio)}
+                <span className="block truncate font-medium" title={track.title}>
+                  {track.title}
+                </span>
+                <span
+                  className={`block truncate text-sm tabular-nums ${
+                    job?.status === "failed" ? "text-alert" : "text-dim"
+                  }`}
+                >
+                  {statusText(job)}
                 </span>
               </span>
-              <span className="hidden text-sm text-dim md:block">
-                {track.audio && describeAudio(track.audio)}
-              </span>
-              <span className="hidden text-right text-sm text-dim tabular-nums md:block">
-                {formatSize(track.size_bytes)}
-              </span>
-              <span className="text-right text-sm tabular-nums">
+              <span className="text-sm text-dim tabular-nums">
                 {formatTime(track.audio?.duration_seconds ?? 0)}
               </span>
             </button>

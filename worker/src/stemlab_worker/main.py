@@ -26,7 +26,7 @@ ABANDONED = timedelta(minutes=10)
 
 
 class WorkerSettings(BaseSettings):
-    model_config = SettingsConfigDict(env_prefix="STEMLAB_WORKER_", extra="ignore")
+    model_config = SettingsConfigDict(env_prefix="STEMLAB_WORKER_", env_file=".env", extra="ignore")
 
     engine: str = "htdemucs"
     models_dir: Path = Path("./models")
@@ -53,7 +53,14 @@ def run_next(engine: Engine, storage: Storage, repository: SqliteTrackRepository
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     settings = WorkerSettings()
-    storage, repository = open_local(Settings())
+    shared = Settings()
+    if not (shared.data_dir / "stemlab.db").exists():
+        # Sin esto, el worker vigilaría en silencio una cola vacía en otra carpeta.
+        raise SystemExit(
+            f"No hay datos de la API en {shared.data_dir.resolve()}. "
+            "Arranca antes la API y copia .env.example a .env."
+        )
+    storage, repository = open_local(shared)
     engine = ENGINES[settings.engine](settings.models_dir)
 
     stop = threading.Event()

@@ -2,8 +2,16 @@ import { type PointerEvent, useEffect, useRef, useState } from "react";
 import type { WaveformData } from "../lib/api";
 import { formatTime, resampleMax, rulerTicks } from "../lib/format";
 
+export interface Lane {
+  name: string;
+  data: WaveformData;
+  color: string;
+  label?: string;
+  silent?: boolean;
+}
+
 interface Props {
-  data: WaveformData | null;
+  lanes: Lane[];
   duration: number;
   position: number;
   onSeek: (seconds: number) => void;
@@ -32,25 +40,54 @@ function draw(canvas: HTMLCanvasElement, data: WaveformData, colorVar: string) {
   }
 }
 
-export function Waveform({ data, duration, position, onSeek }: Props) {
-  const area = useRef<HTMLDivElement>(null);
+function LaneView({ lane, progress }: { lane: Lane; progress: number }) {
   const rest = useRef<HTMLCanvasElement>(null);
   const played = useRef<HTMLCanvasElement>(null);
-  const [width, setWidth] = useState(0);
-  const [hover, setHover] = useState<number | null>(null);
+  const { data, color } = lane;
 
   useEffect(() => {
-    const element = area.current;
-    if (!element) return;
+    const canvases = [rest.current!, played.current!];
     const observer = new ResizeObserver(() => {
-      setWidth(element.clientWidth);
-      if (!data || !rest.current || !played.current) return;
-      draw(rest.current, data, "--color-wave");
-      draw(played.current, data, "--color-ink");
+      for (const canvas of canvases) draw(canvas, data, color);
     });
+    observer.observe(canvases[0]!);
+    return () => observer.disconnect();
+  }, [data, color]);
+
+  return (
+    <div
+      className={`relative min-h-0 flex-1 transition-opacity ${lane.silent ? "opacity-25" : ""}`}
+    >
+      <canvas ref={rest} className="absolute inset-0 size-full opacity-40" />
+      <canvas
+        ref={played}
+        className="absolute inset-0 size-full"
+        style={{ clipPath: `inset(0 ${(1 - progress) * 100}% 0 0)` }}
+      />
+      {lane.label && (
+        <span
+          className="absolute top-0.5 left-1 bg-panel/85 px-1 text-xs font-semibold"
+          style={{ color: `var(${color})` }}
+        >
+          {lane.label}
+        </span>
+      )}
+    </div>
+  );
+}
+
+export function Waveform({ lanes, duration, position, onSeek }: Props) {
+  const area = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  const [hover, setHover] = useState<number | null>(null);
+  const loaded = lanes.length > 0;
+
+  useEffect(() => {
+    const element = area.current!;
+    const observer = new ResizeObserver(() => setWidth(element.clientWidth));
     observer.observe(element);
     return () => observer.disconnect();
-  }, [data]);
+  }, []);
 
   const progress = duration > 0 ? Math.min(1, position / duration) : 0;
 
@@ -70,7 +107,9 @@ export function Waveform({ data, duration, position, onSeek }: Props) {
         aria-valuemax={Math.round(duration)}
         aria-valuenow={Math.round(position)}
         aria-valuetext={`${formatTime(position)} de ${formatTime(duration)}`}
-        className="relative min-h-24 flex-1 cursor-text touch-pan-y rounded-sm"
+        className={`relative flex flex-1 cursor-text touch-pan-y flex-col gap-1.5 rounded-sm ${
+          lanes.length > 1 ? "min-h-52 tall:lg:min-h-24" : "min-h-24"
+        }`}
         onPointerDown={(event) => {
           if (event.button !== 0) return;
           event.currentTarget.setPointerCapture(event.pointerId);
@@ -96,21 +135,16 @@ export function Waveform({ data, duration, position, onSeek }: Props) {
           onSeek(target);
         }}
       >
-        {data && (
-          <>
-            <canvas ref={rest} className="absolute inset-0 size-full" />
-            <canvas
-              ref={played}
-              className="absolute inset-0 size-full"
-              style={{ clipPath: `inset(0 ${(1 - progress) * 100}% 0 0)` }}
-            />
-            <div
-              className="pointer-events-none absolute inset-y-0 w-0.5 -translate-x-1/2 bg-ink"
-              style={{ left: `${progress * 100}%` }}
-            />
-          </>
+        {lanes.map((lane) => (
+          <LaneView key={lane.name} lane={lane} progress={progress} />
+        ))}
+        {loaded && (
+          <div
+            className="pointer-events-none absolute inset-y-0 w-0.5 -translate-x-1/2 bg-ink"
+            style={{ left: `${progress * 100}%` }}
+          />
         )}
-        {data && hover !== null && (
+        {loaded && hover !== null && (
           <div
             className="pointer-events-none absolute inset-y-0 w-px bg-dim"
             style={{ left: `${(hover / duration) * 100}%` }}

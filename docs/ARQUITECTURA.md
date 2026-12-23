@@ -19,10 +19,10 @@ El audio nunca pasa por la API en la nube. El navegador consulta el estado de ca
 | Archivos | Disco, URLs firmadas con HMAC | Cloud Storage, URLs firmadas |
 | Datos | SQLite | Firestore |
 | Identidad | Usuario único, sin verificar | Firebase Authentication |
-| Cola | No existe (Fase 3) | Cloud Tasks |
-| Separación | No existe (Fase 2) | Cloud Run con GPU |
+| Cola | Tabla en SQLite | Cloud Tasks |
+| Separación | Worker aparte, en CPU o GPU | Cloud Run con GPU |
 
-`Storage` y `TrackRepository` son los contratos que se reimplementan. La API se niega a arrancar
+`Storage`, `TrackRepository` y `JobQueue` son los contratos que se reimplementan. La API se niega a arrancar
 con `STEMLAB_ENVIRONMENT=production` mientras la autenticación sea la local.
 
 ## Flujo de carga (implementado)
@@ -35,6 +35,16 @@ con `STEMLAB_ENVIRONMENT=production` mientras la autenticación sea la local.
 Las cargas nunca confirmadas se purgan al arrancar pasadas 24 horas. En la nube lo hará una regla
 de ciclo de vida del bucket.
 
+## Flujo de separación (implementado)
+
+1. `POST /v1/tracks/{id}/separate` encola. Repetirlo no duplica; tras un fallo, reintenta.
+2. El worker reserva el trabajo, separa e informa del progreso tras cada segmento del modelo.
+3. Guarda cada stem en WAV de 24 bits y 44,1 kHz, la frecuencia del modelo, con su forma de onda.
+4. El navegador consulta el estado y pide los stems con `GET /v1/tracks/{id}/stems`.
+
+Si un worker muere, otro retoma el trabajo a los 10 minutos, con un máximo de 3 intentos. Eliminar
+la canción cancela su separación. Si un stem supera el máximo digital, se atenúan todos por igual.
+
 ## Decisiones
 
 **Servicio GPU con Cloud Tasks en vez de Cloud Run Jobs.** Cada ejecución de un Job arranca un
@@ -42,12 +52,15 @@ contenedor y carga el modelo. Un servicio con concurrencia 1 lo reutiliza entre 
 y baja a cero al quedar inactivo. Cloud Tasks aporta reintentos y límite de ritmo. `max-instances`
 acota el gasto. Se confirmará midiendo en la Fase 5.
 
-**Motor intercambiable.** El worker será un paquete aparte: PyTorch no entrará en la API. Su
-contrato recibirá un archivo y devolverá un archivo por stem, más el progreso. Los nombres de los
-stems los declarará el modelo, así que pasar de cuatro a seis no exigirá rehacer nada.
+**Motor intercambiable.** El worker es un paquete aparte: PyTorch no entra en la API. Un motor
+implementa `Engine` y declara los nombres de sus stems. La consola crea un canal por cada uno.
 
-**Reproductor.** Hoy es un elemento `<audio>`, suficiente para una pista. Cuatro pistas
-sincronizadas a nivel de muestra necesitan Web Audio (Fase 4).
+**Reproductor de stems.** Descarga tramos de 4 segundos por rangos HTTP y los programa contra el
+reloj de Web Audio: sin deriva y con memoria constante. Consume unos 8,5 Mbit/s. Para la nube
+conviene escuchar una versión comprimida y reservar el WAV para exportar.
+
+**Mezcla.** Niveles, panorama, solo y mute se guardan en el navegador. Pasarán a la cuenta en la
+Fase 5.
 
 ## Seguridad
 
@@ -65,7 +78,7 @@ Todo lo local es gratis. En la nube, la GPU es el costo dominante.
   [4 CPU y 16 GiB](https://docs.cloud.google.com/run/docs/configuring/services/gpu).
 - **Por canción:** suponiendo entre 1 y 2 minutos facturados, 0,011 a 0,022 USD solo de GPU. Es una
   hipótesis, no una medición. Se cobra toda la vida de la instancia, también arranque e inactividad.
-- **Almacenamiento:** cuatro stems WAV de 4 minutos ocupan unos 160 MB. Conviene caducidad o guardar
+- **Almacenamiento:** cuatro stems WAV de 4 minutos de 24 bits ocupan unos 250 MB. Conviene caducidad o guardar
   FLAC y convertir al exportar.
 
 Antes de desplegar: alerta de presupuesto, `max-instances` bajo y cuota por usuario.

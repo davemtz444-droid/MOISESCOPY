@@ -28,7 +28,7 @@ export function UploadList({ uploads, onDismiss, onRetry }: Props) {
         const failed = upload.state === "failed";
         const close = failed ? "Descartar" : "Cancelar";
         return (
-          <li key={upload.id} className="flex min-h-16 items-center gap-2 py-2 pr-2 pl-4">
+          <li key={upload.id} className="flex min-h-16 items-center gap-1 py-2 pl-3">
             <div className="min-w-0 flex-1">
               <p className="truncate font-medium">{upload.file.name}</p>
               <p

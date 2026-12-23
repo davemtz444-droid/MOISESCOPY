@@ -11,6 +11,21 @@ export interface Track {
     sample_rate: number;
     channels: number;
   } | null;
+  separation: Separation | null;
+}
+
+export interface Separation {
+  status: "queued" | "processing" | "succeeded" | "failed";
+  progress: number;
+  stems: string[];
+  error: string | null;
+}
+
+export interface Stem {
+  name: string;
+  playback: { url: string };
+  download: { url: string };
+  waveform: WaveformData;
 }
 
 export interface WaveformData {
@@ -73,6 +88,18 @@ export const listTracks = () => request<Track[]>("/v1/tracks");
 export const getWaveform = (id: string) => request<WaveformData>(`/v1/tracks/${id}/waveform`);
 export const deleteTrack = (id: string) =>
   request<void>(`/v1/tracks/${id}`, { method: "DELETE" });
+
+export const separateTrack = (id: string) =>
+  request<Track>(`/v1/tracks/${id}/separate`, { method: "POST" });
+
+export async function getStems(id: string): Promise<Stem[]> {
+  const stems = await request<Stem[]>(`/v1/tracks/${id}/stems`);
+  return stems.map((stem) => ({
+    ...stem,
+    playback: { url: resolve(stem.playback.url) },
+    download: { url: resolve(stem.download.url) },
+  }));
+}
 
 export async function getPlaybackUrl(id: string): Promise<string> {
   return resolve((await request<SignedRequest>(`/v1/tracks/${id}/playback`)).url);

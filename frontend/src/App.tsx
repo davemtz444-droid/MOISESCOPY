@@ -1,11 +1,15 @@
 import { Upload as UploadIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { DeleteDialog } from "./components/DeleteDialog";
-import { Deck } from "./components/Deck";
 import { Library } from "./components/Library";
+import { Mark } from "./components/Mark";
+import { Original } from "./components/Original";
+import { Studio } from "./components/Studio";
 import { UploadList } from "./components/UploadList";
-import { deleteTrack, getLimits, type Limits, listTracks, type Track } from "./lib/api";
+import { deleteTrack, getLimits, type Limits, listTracks, separateTrack, type Track } from "./lib/api";
 import { formatSize } from "./lib/format";
+import { forgetMix } from "./lib/mixer";
+import { StemPlayer } from "./lib/stemPlayer";
 import { usePlayer } from "./lib/usePlayer";
 import { useUploads } from "./lib/useUploads";
 
@@ -17,11 +21,14 @@ export function App() {
   const [dragging, setDragging] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
 
-  const player = usePlayer();
-  const { load, toggle, clear } = player;
-  const currentId = player.track?.id;
-  const currentRef = useRef(currentId);
-  currentRef.current = currentId;
+  const [currentId, setCurrentId] = useState<string>();
+  const [separateError, setSeparateError] = useState<string | null>(null);
+
+  const current = tracks?.find((track) => track.id === currentId);
+  const { player, autoplay } = usePlayer(
+    current?.id,
+    current?.separation?.status === "succeeded",
+  );
 
   const refresh = useCallback(async () => {
     setLoadError(null);
@@ -29,31 +36,74 @@ export function App() {
       const [nextLimits, nextTracks] = await Promise.all([getLimits(), listTracks()]);
       setLimits(nextLimits);
       setTracks(nextTracks);
-      if (nextTracks[0] && !currentRef.current) void load(nextTracks[0], false);
+      setCurrentId((id) => id ?? nextTracks[0]?.id);
     } catch (error) {
       setLoadError((error as Error).message);
     }
-  }, [load]);
+  }, []);
 
   useEffect(() => {
     void refresh();
   }, [refresh]);
 
-  const onReady = useCallback(
-    (track: Track) => {
-      setTracks((all) => [track, ...(all ?? []).filter((t) => t.id !== track.id)]);
-      if (!currentRef.current) void load(track, false);
-    },
-    [load],
-  );
+  const onReady = useCallback((track: Track) => {
+    setTracks((all) => [track, ...(all ?? []).filter((t) => t.id !== track.id)]);
+    setCurrentId((id) => id ?? track.id);
+  }, []);
   const { uploads, add, dismiss, retry } = useUploads(limits, onReady);
 
+  // Consulta el progreso mientras haya separaciones en curso.
+  const separating = tracks?.some(
+    ({ separation: job }) => job?.status === "queued" || job?.status === "processing",
+  );
+  useEffect(() => {
+    if (!separating) return;
+    let active = true;
+    let timer = 0;
+    const poll = async () => {
+      // Un fallo puntual de red no interrumpe el seguimiento.
+      const next = await listTracks().catch(() => null);
+      if (!active) return;
+      const jobs = new Map(next?.map((track) => [track.id, track.separation]));
+      // Solo se actualizan los trabajos: no debe pisar cargas o borrados simultáneos.
+      setTracks(
+        (all) =>
+          all?.map((t) => (jobs.has(t.id) ? { ...t, separation: jobs.get(t.id) ?? null } : t)) ??
+          null,
+      );
+      timer = window.setTimeout(poll, 1500);
+    };
+    timer = window.setTimeout(poll, 1000);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [separating]);
+
+  const separate = async (track: Track) => {
+    setSeparateError(null);
+    try {
+      const next = await separateTrack(track.id);
+      setTracks((all) => all?.map((t) => (t.id === next.id ? next : t)) ?? null);
+    } catch (error) {
+      setSeparateError((error as Error).message);
+    }
+  };
+
+  const select = (track: Track) => {
+    if (track.id === currentId) return player?.toggle();
+    setSeparateError(null);
+    autoplay.current = true;
+    setCurrentId(track.id);
+  };
+
+  const toggle = player?.toggle;
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.code !== "Space" || event.repeat) return;
       if ((event.target as HTMLElement).closest("button, input, dialog")) return;
       event.preventDefault();
-      toggle();
+      toggle?.();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -93,7 +143,8 @@ export function App() {
   const remove = async (track: Track) => {
     await deleteTrack(track.id);
     setTracks((all) => all?.filter((t) => t.id !== track.id) ?? null);
-    if (currentId === track.id) clear();
+    forgetMix(track.id);
+    if (currentId === track.id) setCurrentId(undefined);
   };
 
   const pick = () => picker.current?.click();
@@ -103,8 +154,8 @@ export function App() {
     `WAV, MP3 o FLAC. Hasta ${formatSize(limits.max_upload_bytes)} y ${limits.max_duration_seconds / 60} minutos.`;
 
   return (
-    <div className="flex min-h-dvh flex-col tall:h-dvh">
-      <header className="flex items-center justify-between gap-4 px-4 py-3 sm:px-8">
+    <div className="flex min-h-dvh flex-col tall:lg:h-dvh">
+      <header className="flex items-center justify-between gap-4 px-4 py-3 sm:px-6">
         <span className="flex items-center gap-3">
           <Mark />
           <span className="wide text-lg font-bold">STEMLAB</span>
@@ -128,7 +179,7 @@ export function App() {
         />
       </header>
 
-      <main className="flex min-h-0 flex-1 flex-col">
+      <main className="flex min-h-0 flex-1 flex-col gap-3 pb-3 sm:px-3 lg:flex-row">
         {loadError ? (
           <div role="alert" className="grid flex-1 place-content-center gap-5 p-8 text-center">
             <p className="max-w-md">{loadError}</p>
@@ -139,7 +190,7 @@ export function App() {
         ) : (
           <>
             {isEmpty ? (
-              <div className="flex flex-1 flex-col items-start justify-center gap-6 bg-panel px-4 py-12 sm:px-8 lg:px-16">
+              <div className="flex flex-1 flex-col items-start justify-center gap-6 bg-panel px-4 py-12 sm:rounded-lg sm:px-8 lg:px-16">
                 <h1 className="wide max-w-xl text-4xl leading-tight font-semibold text-balance sm:text-6xl">
                   Suelta aquí tu primera canción
                 </h1>
@@ -150,12 +201,23 @@ export function App() {
                 <p className="text-dim">{constraints}</p>
               </div>
             ) : (
-              <div className="h-72 flex-none bg-panel px-4 py-5 sm:px-8 tall:sm:h-[44dvh]">
-                {player.track ? (
-                  <Deck key={player.track.id} player={player} track={player.track} />
+              <div className="flex-none tall:lg:min-h-0 tall:lg:flex-1">
+                {current && player?.trackId === current.id ? (
+                  player instanceof StemPlayer ? (
+                    <Studio key={current.id} track={current} player={player} />
+                  ) : (
+                    <Original
+                      key={current.id}
+                      track={current}
+                      player={player}
+                      onSeparate={() => separate(current)}
+                      error={separateError}
+                    />
+                  )
                 ) : (
-                  tracks && (
-                    <p className="grid h-full place-items-center text-dim">
+                  tracks &&
+                  !current && (
+                    <p className="grid h-full min-h-64 place-items-center bg-panel text-dim sm:rounded-lg">
                       Elige una canción de tu biblioteca.
                     </p>
                   )
@@ -164,19 +226,24 @@ export function App() {
             )}
 
             {(uploads.length > 0 || !isEmpty) && (
-              <div className="min-h-0 px-0 py-5 sm:px-4 tall:flex-1 tall:overflow-y-auto">
-                {!isEmpty && <h2 className="mb-3 px-4 text-lg font-semibold">Biblioteca</h2>}
+              <aside
+                aria-label="Biblioteca"
+                className="min-h-0 bg-panel p-2 pt-4 sm:rounded-lg lg:order-first lg:w-80 lg:flex-none tall:lg:overflow-y-auto"
+              >
+                <h2 className="mb-2 px-3 text-lg font-semibold">
+                  {isEmpty ? "Cargas" : "Biblioteca"}
+                </h2>
                 <UploadList uploads={uploads} onDismiss={dismiss} onRetry={retry} />
                 {tracks && (
                   <Library
                     tracks={tracks}
                     currentId={currentId}
-                    playing={player.playing}
-                    onSelect={(track) => (track.id === currentId ? toggle() : load(track, true))}
+                    playing={player?.playing ?? false}
+                    onSelect={select}
                     onDelete={setDeleting}
                   />
                 )}
-              </div>
+              </aside>
             )}
           </>
         )}
@@ -192,17 +259,5 @@ export function App() {
         <DeleteDialog track={deleting} onConfirm={remove} onClose={() => setDeleting(null)} />
       )}
     </div>
-  );
-}
-
-/** Cuatro pistas, una por stem. */
-function Mark() {
-  return (
-    <svg viewBox="0 0 16 14" width="24" height="21" aria-hidden>
-      <rect width="11" height="2.6" fill="var(--color-vocals)" />
-      <rect y="3.8" width="16" height="2.6" fill="var(--color-drums)" />
-      <rect y="7.6" width="8" height="2.6" fill="var(--color-bass)" />
-      <rect y="11.4" width="13" height="2.6" fill="var(--color-other)" />
-    </svg>
   );
 }

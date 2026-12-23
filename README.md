@@ -3,14 +3,18 @@
 Plataforma web de separación musical con IA. Proyecto independiente: no comparte código,
 infraestructura ni datos con ningún otro.
 
-**Estado: Fase 1 terminada.** Hoy se pueden subir canciones, validarlas, escucharlas y
-gestionarlas en local. **La separación en stems todavía no existe** (Fase 2).
+**Estado:** funciona en local. Se suben canciones, se separan de verdad en voz, batería, bajo y
+otros con HTDemucs, y se mezclan en una consola con faders. Todavía no hay cuentas ni nube.
+
+> Los pesos de HTDemucs no tienen licencia comercial clara. Lee
+> [modelos y licencias](docs/MODELOS-Y-LICENCIAS.md) antes de publicar o cobrar.
 
 ## Requisitos
 
 - [uv](https://docs.astral.sh/uv/) (instala Python 3.12 si hace falta)
 - Node.js 22 o posterior
 - FFmpeg con `ffmpeg` y `ffprobe` en el `PATH`
+- Unos 6 GB libres en Linux para PyTorch. La GPU NVIDIA es opcional: sin ella se usa la CPU
 
 ## Arrancar en local
 
@@ -22,7 +26,16 @@ uv sync
 uv run uvicorn stemlab_api.main:create_app --factory --port 8000 --no-access-log
 ```
 
-Terminal 2, web en <http://localhost:5173>:
+Terminal 2, worker de separación. La primera vez descarga 80 MB de pesos y verifica su checksum:
+
+```bash
+cd worker
+cp .env.example .env
+uv sync
+uv run stemlab-worker
+```
+
+Terminal 3, web en <http://localhost:5173>:
 
 ```bash
 cd frontend
@@ -30,7 +43,7 @@ npm ci
 npm run dev
 ```
 
-No hace falta configurar nada. Las opciones están en `backend/.env.example` y
+Las opciones están en `backend/.env.example` y
 `frontend/.env.example`. El audio y la base de datos se guardan en `backend/data/`.
 
 `--no-access-log` es deliberado: el registro de uvicorn escribiría las firmas de las URLs
@@ -40,6 +53,10 @@ temporales. La API tiene su propio registro sin ellas.
 
 ```bash
 cd backend && uv run pytest && uv run ruff check . && uv run ruff format --check .
+```
+
+```bash
+cd worker && uv run pytest && uv run ruff check . && uv run ruff format --check .
 ```
 
 ```bash
@@ -58,8 +75,13 @@ backend/src/stemlab_api/
   storage.py      contrato de almacenamiento + versión en disco
   repository.py   contrato de persistencia + versión SQLite
   routes/         endpoints REST
+worker/src/stemlab_worker/
+  engine.py       contrato y registro de motores
+  htdemucs.py     motor HTDemucs
+  process.py      un trabajo: leer, separar y guardar
+  main.py         bucle que toma trabajos de la cola
 frontend/src/
-  lib/            cliente de la API, cola de cargas y reproductor
+  lib/            cliente de la API, cargas, reproductores y mezcla
   components/     interfaz
 docs/             arquitectura, y modelos con sus licencias
 ```
@@ -67,9 +89,9 @@ docs/             arquitectura, y modelos con sus licencias
 ## Fases
 
 1. **Fundamentos** (hecha)
-2. Motor de audio: separación real en cuatro stems
-3. Integración: trabajos asíncronos con estado real
-4. Studio: pistas sincronizadas, solo, mute, volumen y exportación
+2. **Motor de audio** (hecha en CPU; falta probar en GPU)
+3. **Integración** (hecha en local)
+4. **Studio** (hecho, salvo descargar todo en ZIP)
 5. Cuentas y nube: Firebase, Cloud Storage, GPU
 6. Optimización: rendimiento, seguridad y costos
 
