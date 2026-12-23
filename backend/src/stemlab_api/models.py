@@ -101,6 +101,24 @@ class Stem(BaseModel):
     waveform: Waveform
 
 
+class MixChannel(BaseModel):
+    gain: float = Field(ge=0, le=2, allow_inf_nan=False)
+    pan: float = Field(default=0, ge=-1, le=1, allow_inf_nan=False)
+
+
+class MixRequest(BaseModel):
+    """Canales que suenan, con el solo y el mute ya aplicados, y ganancia del máster."""
+
+    channels: dict[str, MixChannel] = Field(min_length=1, max_length=16)
+    master: float = Field(default=1, ge=0, le=2, allow_inf_nan=False)
+
+
+class MixExport(BaseModel):
+    download: SignedRequest
+    # Cuánto se bajó la mezcla entera para que no sature. 0 si no hizo falta.
+    attenuation_db: float
+
+
 class CreatedTrack(BaseModel):
     track: Track
     upload: SignedRequest

@@ -94,6 +94,4 @@ def write_wav(path: Path, samples: np.ndarray, sample_rate: int) -> None:
         file.setframerate(sample_rate)
         step = sample_rate * 30
         for start in range(0, samples.shape[1], step):
-            block = np.clip(samples[:, start : start + step].T, -1, 1)
-            values = np.round(block * 8_388_607).astype("<i4")
-            file.writeframesraw(values.reshape(-1, 1).view("u1")[:, :3].tobytes())
+            file.writeframesraw(audio.to_pcm24(samples[:, start : start + step].T))

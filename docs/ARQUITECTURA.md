@@ -8,7 +8,7 @@ Navegador ──REST + token──▶ FastAPI (Cloud Run, CPU) ──▶ Firesto
 Cloud Storage ◀──────────── lee original, escribe stems ───┘
 ```
 
-El audio nunca pasa por la API en la nube. El navegador consulta el estado de cada trabajo.
+En la nube el audio no pasa por la API, salvo al exportar mezclas y ZIP. El navegador consulta el estado de cada trabajo.
 
 ## Qué es local y qué irá en la nube
 
@@ -44,6 +44,15 @@ de ciclo de vida del bucket.
 
 Si un worker muere, otro retoma el trabajo a los 10 minutos, con un máximo de 3 intentos. Eliminar
 la canción cancela su separación. Si un stem supera el máximo digital, se atenúan todos por igual.
+
+## Exportación (implementada)
+
+`POST /v1/tracks/{id}/exports/mix` o `/zip` devuelve un enlace firmado que dura 5 minutos. El
+navegador lo abre como descarga normal y la API genera el archivo en streaming.
+
+- La mezcla usa las mismas ganancias y la misma ley de panorama que Web Audio. Si va a saturar, se
+  baja entera hasta −0,1 dB y se avisa. Para saberlo, se recorre una vez al pedir el enlace.
+- El ZIP lleva las pistas sin ajustes y sin comprimir.
 
 ## Decisiones
 

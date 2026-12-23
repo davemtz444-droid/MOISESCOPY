@@ -3,7 +3,17 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Request
 
 from ..auth import User, current_user
-from ..models import CreatedTrack, CreateTrack, Limits, SignedRequest, Stem, Track, Waveform
+from ..models import (
+    CreatedTrack,
+    CreateTrack,
+    Limits,
+    MixExport,
+    MixRequest,
+    SignedRequest,
+    Stem,
+    Track,
+    Waveform,
+)
 from ..service import TrackService
 
 
@@ -61,6 +71,16 @@ def separate_track(track_id: str, user: CurrentUser, service: Service) -> Track:
 @router.get("/tracks/{track_id}/stems")
 def get_stems(track_id: str, user: CurrentUser, service: Service) -> list[Stem]:
     return service.stems(user, track_id)
+
+
+@router.post("/tracks/{track_id}/exports/zip")
+def export_archive(track_id: str, user: CurrentUser, service: Service) -> SignedRequest:
+    return service.request_archive(user, track_id)
+
+
+@router.post("/tracks/{track_id}/exports/mix")
+def export_mix(track_id: str, body: MixRequest, user: CurrentUser, service: Service) -> MixExport:
+    return service.request_mix(user, track_id, body)
 
 
 @router.delete("/tracks/{track_id}", status_code=204)

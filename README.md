@@ -73,6 +73,8 @@ backend/src/stemlab_api/
   service.py      casos de uso; no conoce HTTP ni proveedores
   audio.py        validación y forma de onda con FFmpeg
   storage.py      contrato de almacenamiento + versión en disco
+  export.py       mezcla en WAV y pistas en ZIP, en streaming
+  signing.py      enlaces temporales firmados
   repository.py   contrato de persistencia + versión SQLite
   routes/         endpoints REST
 worker/src/stemlab_worker/
@@ -91,7 +93,7 @@ docs/             arquitectura, y modelos con sus licencias
 1. **Fundamentos** (hecha)
 2. **Motor de audio** (hecha en CPU; falta probar en GPU)
 3. **Integración** (hecha en local)
-4. **Studio** (hecho, salvo descargar todo en ZIP)
+4. **Studio** (hecho, con exportación de la mezcla en WAV y de las pistas en ZIP)
 5. Cuentas y nube: Firebase, Cloud Storage, GPU
 6. Optimización: rendimiento, seguridad y costos
 

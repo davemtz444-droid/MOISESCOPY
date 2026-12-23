@@ -1,6 +1,7 @@
 import io
 import subprocess
 import wave
+import zipfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -138,6 +139,80 @@ def test_dead_worker_is_replaced_and_cannot_overwrite(world, track):
     assert queue.report(second, 0.1)
     assert queue.claim(future, 2) is None  # Agotó los intentos.
     assert world.get(track).json()["separation"]["status"] == "failed"
+
+
+def separated(world, track, gains=(0.75, 0.25)):
+    world.post(f"{track}/separate")
+    run(world, SplitEngine(gains))
+    urls = [s["playback"]["url"] for s in world.get(f"{track}/stems").json()]
+    return [read_wav(world.get(url).content)[1] for url in urls]
+
+
+def export_mix(world, track, **body):
+    response = world.post(f"{track}/exports/mix", json=body)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_zip_contains_the_exact_stems(world, track):
+    assert world.post(f"{track}/exports/zip").json()["error"]["code"] == "not_separated"
+    separated(world, track)
+    link = world.post(f"{track}/exports/zip").json()
+    response = world.get(link["url"])
+    assert "Canci%C3%B3n%20-%20pistas.zip" in response.headers["content-disposition"]
+    with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+        assert archive.testzip() is None
+        assert archive.namelist() == ["Canción - a.wav", "Canción - b.wav"]
+        stems = world.get(f"{track}/stems").json()
+        for stem, name in zip(stems, archive.namelist(), strict=True):
+            assert archive.read(name) == world.get(stem["playback"]["url"]).content
+
+
+def test_mix_applies_gain_pan_and_master(world, track):
+    a, b = separated(world, track)
+    result = export_mix(
+        world,
+        track,
+        channels={"a": {"gain": 0.5, "pan": -1}, "b": {"gain": 1.2, "pan": 0}},
+        master=0.8,
+    )
+    assert result["attenuation_db"] == 0
+    response = world.get(result["download"]["url"])
+    assert int(response.headers["content-length"]) == len(response.content)
+    params, mixed = read_wav(response.content)
+    assert (params.sampwidth, params.framerate, params.nframes) == (3, 44100, a.shape[1])
+    # Todo a la izquierda: la derecha se suma a la izquierda, como en Web Audio.
+    left = 0.8 * (0.5 * (a[0] + a[1]) + 1.2 * b[0])
+    assert np.abs(mixed[0] - left).max() < 1e-6
+    assert np.abs(mixed[1] - 0.8 * 1.2 * b[1]).max() < 1e-6
+
+
+def test_loud_mix_is_lowered_instead_of_clipped(world, track):
+    a, _ = separated(world, track, gains=(1.5, 0.1))
+    result = export_mix(world, track, channels={"a": {"gain": 2}}, master=1)
+    expected = 20 * np.log10(np.abs(a).max() * 2) + 0.1
+    assert result["attenuation_db"] == pytest.approx(expected, abs=0.06)
+    _, mixed = read_wav(world.get(result["download"]["url"]).content)
+    assert np.abs(mixed).max() == pytest.approx(10 ** (-0.1 / 20), abs=1e-4)
+
+
+def test_mix_rejects_bad_requests(world, track):
+    separated(world, track)
+    url = f"{track}/exports/mix"
+    silent = world.post(url, json={"channels": {"a": {"gain": 0}}})
+    assert silent.json()["error"]["code"] == "silent"
+    for channels in ({}, {"zz": {"gain": 1}}, {"a": {"gain": 9}}, {"a": {"gain": 1, "pan": 2}}):
+        assert world.post(url, json={"channels": channels}).status_code in (400, 422)
+
+
+def test_export_links_are_bound_to_their_content(world, track):
+    separated(world, track)
+    url = export_mix(world, track, channels={"a": {"gain": 1}})["download"]["url"]
+    assert world.get(url.replace("%22a%22", "%22b%22")).status_code == 403
+    assert world.get(url.replace("/mix?", "/zip?")).status_code == 403
+    assert world.get(url.split("?")[0]).status_code == 403
+    world.delete(track)
+    assert world.get(url).status_code == 404
 
 
 def test_wav_header_is_44_bytes(tmp_path):

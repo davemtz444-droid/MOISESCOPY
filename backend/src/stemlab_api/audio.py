@@ -85,6 +85,20 @@ def decode_command(path: Path, extension: str, sample_rate: int, channels: int) 
     ]  # fmt: skip
 
 
+def to_pcm24(samples: np.ndarray) -> bytes:
+    """PCM de 24 bits intercalado desde un array (muestras, canales)."""
+    values = np.round(np.clip(samples, -1, 1) * 8_388_607).astype("<i4")
+    return values.reshape(-1, 1).view("u1")[:, :3].tobytes()
+
+
+def from_pcm24(data: bytes, channels: int) -> np.ndarray:
+    """Inversa de `to_pcm24`, en float32."""
+    raw = np.frombuffer(data, "u1").reshape(-1, 3)
+    wide = np.zeros((len(raw), 4), "u1")
+    wide[:, 1:] = raw
+    return (wide.view("<i4").reshape(-1, channels) / 2**31).astype(np.float32)
+
+
 def waveform_of(samples: np.ndarray) -> Waveform:
     """Forma de onda de un array (canales, muestras)."""
     padding = -samples.shape[1] % _BLOCK_FRAMES

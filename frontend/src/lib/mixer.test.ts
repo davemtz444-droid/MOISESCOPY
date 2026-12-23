@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { dbToGain, dbToPosition, formatDb, isAudible, neutralMix, positionToDb } from "./mixer";
+import { dbToGain, dbToPosition, exportSettings, formatDb, isAudible, neutralMix, positionToDb } from "./mixer";
 
 test("el fader convierte entre posición y dB sin perder precisión", () => {
   expect(positionToDb(0)).toBe(Number.NEGATIVE_INFINITY);
@@ -25,4 +25,13 @@ test("solo y mute", () => {
   expect(["a", "b", "c"].map((n) => isAudible(mix, n))).toEqual([false, true, false]);
   mix.channels.b!.mute = true;
   expect(isAudible(mix, "b")).toBe(false);
+});
+
+test("se exporta solo lo que suena", () => {
+  const mix = neutralMix(["a", "b"]);
+  mix.channels.a = { db: Number.NEGATIVE_INFINITY, pan: -1, mute: false, solo: true };
+  expect(exportSettings(mix)).toEqual({ channels: { a: { gain: 0, pan: -1 } }, master: 1 });
+  mix.channels.a.solo = false;
+  mix.channels.a.mute = true;
+  expect(exportSettings(mix).channels).toEqual({ b: { gain: 1, pan: 0 } });
 });

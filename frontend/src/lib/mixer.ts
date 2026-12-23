@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import type { MixSettings } from "./api";
 
 export interface Channel {
   db: number;
@@ -57,6 +58,17 @@ export function isAudible(mix: Mix, name: string): boolean {
   const channel = mix.channels[name];
   if (!channel || channel.mute) return false;
   return channel.solo || !Object.values(mix.channels).some((c) => c.solo);
+}
+
+/** Lo que suena ahora mismo, en ganancias lineales, para exportarlo igual. */
+export function exportSettings(mix: Mix): MixSettings {
+  const audible = Object.entries(mix.channels).filter(([name]) => isAudible(mix, name));
+  return {
+    channels: Object.fromEntries(
+      audible.map(([name, { db, pan }]) => [name, { gain: dbToGain(db), pan }]),
+    ),
+    master: dbToGain(mix.master),
+  };
 }
 
 const NEUTRAL: Channel = { db: 0, pan: 0, mute: false, solo: false };

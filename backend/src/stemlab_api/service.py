@@ -1,11 +1,13 @@
 """Casos de uso de la biblioteca. No conoce HTTP ni el proveedor de almacenamiento."""
 
 import logging
+import math
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import PurePosixPath
 from uuid import uuid4
 
-from . import audio
+from . import audio, export
 from .auth import User
 from .config import Settings
 from .errors import AppError, Conflict, InvalidAudio, NotFound, TooLarge
@@ -14,6 +16,8 @@ from .models import (
     CreateTrack,
     JobStatus,
     Limits,
+    MixExport,
+    MixRequest,
     SignedRequest,
     Stem,
     Track,
@@ -21,6 +25,7 @@ from .models import (
     Waveform,
 )
 from .repository import JobQueue, TrackRepository
+from .signing import UrlSigner
 from .storage import Storage
 
 logger = logging.getLogger(__name__)
@@ -28,15 +33,24 @@ logger = logging.getLogger(__name__)
 # Mayor que los tiempos límite de FFmpeg juntos: pasado esto, el proceso murió.
 _ANALYSIS_ABANDONED = timedelta(minutes=5)
 
+EXPORT_ROUTE = "/v1/exports"
+_EXPORT_LINK_TTL = 5 * 60
+
 
 class TrackService:
     def __init__(
-        self, settings: Settings, storage: Storage, tracks: TrackRepository, jobs: JobQueue
+        self,
+        settings: Settings,
+        storage: Storage,
+        tracks: TrackRepository,
+        jobs: JobQueue,
+        signer: UrlSigner,
     ):
         self._settings = settings
         self._storage = storage
         self._tracks = tracks
         self._jobs = jobs
+        self._signer = signer
 
     def limits(self) -> Limits:
         return Limits(
@@ -137,16 +151,14 @@ class TrackService:
         return self.get(user, track_id)
 
     def stems(self, user: User, track_id: str) -> list[Stem]:
-        track = self._ready(user, track_id)
-        if track.separation is None or track.separation.status is not JobStatus.SUCCEEDED:
-            raise Conflict("La canción todavía no está separada.", code="not_separated")
+        track = self._separated(user, track_id)
         ttl = self._settings.playback_url_ttl_seconds
         return [
             Stem(
                 name=name,
                 playback=self._storage.sign_download(track.stem_key(name), ttl),
                 download=self._storage.sign_download(
-                    track.stem_key(name), ttl, f"{track.title} - {name}.wav"
+                    track.stem_key(name), ttl, export.stem_file_name(track.title, name)
                 ),
                 waveform=Waveform.model_validate_json(
                     self._storage.read(track.stem_waveform_key(name))
@@ -154,6 +166,52 @@ class TrackService:
             )
             for name in track.separation.stems
         ]
+
+    # --- Exportación ---
+    # Se pide con autenticación un enlace firmado y breve; el navegador lo abre como
+    # una descarga normal, que no puede enviar cabeceras.
+
+    def _export_link(self, track: Track, kind: str, params: dict[str, str]) -> SignedRequest:
+        path = f"{EXPORT_ROUTE}/{track.owner_id}/{track.id}/{kind}"
+        return self._signer.sign("GET", path, _EXPORT_LINK_TTL, params)
+
+    def request_archive(self, user: User, track_id: str) -> SignedRequest:
+        return self._export_link(self._separated(user, track_id), "zip", {})
+
+    def request_mix(self, user: User, track_id: str, mix: MixRequest) -> MixExport:
+        track = self._separated(user, track_id)
+        if unknown := mix.channels.keys() - set(track.separation.stems):
+            raise AppError(f"La canción no tiene estas pistas: {', '.join(sorted(unknown))}")
+        peak = export.mix_peak(self._storage, self._stem_keys(track), mix)
+        if peak == 0:
+            raise AppError("La mezcla está en silencio: no hay nada que exportar.", code="silent")
+        scale = export.safe_scale(peak)
+        final = mix.model_copy(update={"master": mix.master * scale})
+        return MixExport(
+            download=self._export_link(track, "mix", {"mix": final.model_dump_json()}),
+            attenuation_db=round(-20 * math.log10(scale), 1),
+        )
+
+    def open_archive(self, owner_id: str, track_id: str) -> tuple[str, Iterator[bytes]]:
+        track = self._separated(User(id=owner_id), track_id)
+        files = {
+            export.stem_file_name(track.title, name): key
+            for name, key in self._stem_keys(track).items()
+        }
+        stream = export.zip_stream(self._storage, files, track.created_at)
+        return export.file_name(track.title, "pistas.zip"), stream
+
+    def open_mix(
+        self, owner_id: str, track_id: str, mix: MixRequest
+    ) -> tuple[str, int, bytes, Iterator[bytes]]:
+        track = self._separated(User(id=owner_id), track_id)
+        header, blocks = export.mix_wav(self._storage, self._stem_keys(track), mix)
+        name = export.file_name(track.title, "mezcla.wav")
+        return name, export.wav_size(header), header, blocks
+
+    @staticmethod
+    def _stem_keys(track: Track) -> dict[str, str]:
+        return {name: track.stem_key(name) for name in track.separation.stems}
 
     def delete(self, user: User, track_id: str) -> None:
         """Idempotente: borrar lo que ya no existe (o no es suyo) no hace nada."""
@@ -171,6 +229,12 @@ class TrackService:
         track = self.get(user, track_id)
         if track.status is not TrackStatus.READY:
             raise AppError("La canción todavía no está lista.", code="not_ready")
+        return track
+
+    def _separated(self, user: User, track_id: str) -> Track:
+        track = self._ready(user, track_id)
+        if track.separation is None or track.separation.status is not JobStatus.SUCCEEDED:
+            raise Conflict("La canción todavía no está separada.", code="not_separated")
         return track
 
     def _remove(self, track: Track) -> None:

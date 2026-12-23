@@ -1,3 +1,4 @@
+import { Share } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { getStems, type Track } from "../lib/api";
 import { describeAudio } from "../lib/format";
@@ -6,6 +7,7 @@ import type { StemPlayer } from "../lib/stemPlayer";
 import { stemStyle } from "../lib/stems";
 import { usePosition } from "../lib/usePlayer";
 import { Console } from "./Console";
+import { ExportDialog } from "./ExportDialog";
 import { Transport } from "./Transport";
 import { type Lane, Waveform } from "./Waveform";
 
@@ -13,6 +15,7 @@ import { type Lane, Waveform } from "./Waveform";
 export function Studio({ track, player }: { track: Track; player: StemPlayer }) {
   const names = track.separation?.stems ?? [];
   const { mix, setChannel, setMaster, reset } = useMix(track.id, names);
+  const [exporting, setExporting] = useState(false);
   const [downloadError, setDownloadError] = useState<string | null>(null);
 
   useEffect(() => player.setMix(mix), [player, mix]);
@@ -45,7 +48,7 @@ export function Studio({ track, player }: { track: Track; player: StemPlayer }) 
   return (
     <div className="flex h-full flex-col gap-3">
       <section aria-label="Pistas" className="flex min-h-0 flex-1 flex-col gap-3 bg-panel px-4 py-4 sm:rounded-lg sm:px-5">
-        <StudioTimeline track={track} player={player} lanes={lanes} />
+        <StudioTimeline track={track} player={player} lanes={lanes} onExport={() => setExporting(true)} />
       </section>
       {downloadError && (
         <p role="alert" className="px-4 text-sm text-alert">
@@ -64,6 +67,9 @@ export function Studio({ track, player }: { track: Track; player: StemPlayer }) 
           />
         )}
       </section>
+      {exporting && (
+        <ExportDialog track={track} mix={mix} onClose={() => setExporting(false)} />
+      )}
     </div>
   );
 }
@@ -73,10 +79,12 @@ function StudioTimeline({
   track,
   player,
   lanes,
+  onExport,
 }: {
   track: Track;
   player: StemPlayer;
   lanes: Lane[];
+  onExport: () => void;
 }) {
   const position = usePosition(player);
   return (
@@ -86,7 +94,18 @@ function StudioTimeline({
         player={player}
         position={position}
         subtitle={player.buffering ? "Cargando audio" : track.audio ? describeAudio(track.audio) : ""}
-      />
+      >
+        <button
+          type="button"
+          className="btn btn-quiet px-3 sm:px-4"
+          onClick={onExport}
+          aria-label="Exportar"
+          title="Exportar"
+        >
+          <Share size={18} />
+          <span className="hidden sm:inline">Exportar</span>
+        </button>
+      </Transport>
       <Waveform
         lanes={lanes}
         duration={track.audio?.duration_seconds ?? 0}

@@ -101,6 +101,30 @@ export async function getStems(id: string): Promise<Stem[]> {
   }));
 }
 
+const post = <T>(path: string, body?: unknown) =>
+  request<T>(path, {
+    method: "POST",
+    headers: body ? { "Content-Type": "application/json" } : undefined,
+    body: body ? JSON.stringify(body) : undefined,
+  });
+
+export interface MixSettings {
+  channels: Record<string, { gain: number; pan: number }>;
+  master: number;
+}
+
+export async function requestArchive(id: string): Promise<string> {
+  return resolve((await post<SignedRequest>(`/v1/tracks/${id}/exports/zip`)).url);
+}
+
+export async function requestMix(id: string, mix: MixSettings) {
+  const result = await post<{ download: SignedRequest; attenuation_db: number }>(
+    `/v1/tracks/${id}/exports/mix`,
+    mix,
+  );
+  return { url: resolve(result.download.url), attenuationDb: result.attenuation_db };
+}
+
 export async function getPlaybackUrl(id: string): Promise<string> {
   return resolve((await request<SignedRequest>(`/v1/tracks/${id}/playback`)).url);
 }

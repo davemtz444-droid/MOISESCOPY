@@ -13,8 +13,9 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .config import Settings
 from .errors import AppError
-from .routes import local_storage, tracks
+from .routes import exports, local_storage, tracks
 from .service import TrackService
+from .signing import UrlSigner
 from .storage import open_local
 
 logger = logging.getLogger("stemlab_api")
@@ -33,7 +34,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         raise RuntimeError(f"Faltan programas necesarios: {', '.join(missing)}. Instala FFmpeg.")
 
     storage, repository = open_local(settings)
-    service = TrackService(settings, storage, repository, repository)
+    signer = UrlSigner(settings.signing_secret.get_secret_value())
+    service = TrackService(settings, storage, repository, repository, signer)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -83,5 +85,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"status": "ok"}
 
     app.include_router(tracks.router)
-    app.include_router(local_storage.build_router(storage))
+    app.include_router(local_storage.build_router(storage, signer))
+    app.include_router(exports.build_router(service, signer))
     return app
