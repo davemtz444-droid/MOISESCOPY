@@ -20,6 +20,9 @@ backend/data/
 *.safetensors
 *.ckpt
 
+# Registro de iniciar.mjs
+stemlab.log
+
 # Node
 node_modules/
 dist/

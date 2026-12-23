@@ -231,6 +231,14 @@ class SqliteTrackRepository:
             ).fetchone()
         return self._job(row) if row else None
 
+    def requeue_interrupted(self) -> int:
+        """Devuelve a la cola lo que quedó a medias. Solo es válido con un único worker."""
+        with self._connect() as db:
+            return db.execute(
+                "UPDATE jobs SET status = ?, progress = 0, updated_at = ? WHERE status = ?",
+                (JobStatus.QUEUED, _now(), JobStatus.PROCESSING),
+            ).rowcount
+
     def _update_claimed(self, job: Job, changes: str, values: tuple) -> bool:
         # `attempts` identifica la reserva: un worker dado por muerto que revive no
         # puede pisar el trabajo de quien lo sustituyó.

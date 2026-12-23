@@ -53,7 +53,9 @@ class HTDemucsEngine:
         self._model = get_model(_SIGNATURE, repo=models_dir).to(self._device)
         self.stems = tuple(self._model.sources)
         self.sample_rate = int(self._model.samplerate)
-        logger.info("motor %s listo en %s", self.name, self._device)
+        logger.info(
+            "motor %s listo en %s (%d hilos)", self.name, self._device, torch.get_num_threads()
+        )
 
     def separate(self, mix: np.ndarray, on_progress: Progress) -> np.ndarray:
         audio = torch.from_numpy(mix)

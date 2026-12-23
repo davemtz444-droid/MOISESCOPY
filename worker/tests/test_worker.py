@@ -215,6 +215,16 @@ def test_export_links_are_bound_to_their_content(world, track):
     assert world.get(url).status_code == 404
 
 
+def test_restarting_resumes_interrupted_work(world, track):
+    world.post(f"{track}/separate")
+    queue = world.repository
+    queue.claim(datetime.now(UTC) - timedelta(minutes=10), 3)
+    assert run(world, SplitEngine()) is None
+    assert queue.requeue_interrupted() == 1
+    assert run(world, SplitEngine())
+    assert world.get(track).json()["separation"]["status"] == "succeeded"
+
+
 def test_wav_header_is_44_bytes(tmp_path):
     write_wav(tmp_path / "a.wav", np.zeros((2, 100), np.float32), 44100)
     data = (tmp_path / "a.wav").read_bytes()

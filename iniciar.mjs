@@ -1,7 +1,7 @@
 // Arranca STEMLAB completo en local: node iniciar.mjs
 // Comprueba los requisitos, instala lo que falte y lanza la API, el motor y la web.
 import { spawn, spawnSync } from "node:child_process";
-import { copyFileSync, existsSync } from "node:fs";
+import { copyFileSync, existsSync, openSync, readFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -43,12 +43,25 @@ function install(label, folder, command, args) {
     fail(`Falló este paso: ${label}. El motivo aparece justo encima.`);
 }
 
+// Los servicios escriben en un archivo y no en la ventana: en Windows, hacer clic en ella
+// congela a los programas que escriben ahí.
+const LOG = join(root, "stemlab.log");
+let log;
+
+function tail() {
+  return readFileSync(LOG, "utf8").trimEnd().split("\n").slice(-25).join("\n");
+}
+
 function launch(name, folder, command, args) {
-  const child = spawn(command, args, options(folder, command));
+  const child = spawn(command, args, {
+    cwd: join(root, folder),
+    stdio: ["ignore", log, log],
+    env: { ...process.env, PYTHONUTF8: "1" },
+  });
   children.push(child);
   child.on("error", (error) => fail(`No se pudo arrancar ${name}: ${error.message}`));
-  child.on("exit", () => {
-    if (!stopping) fail(`${name} se detuvo. El motivo aparece justo encima.`);
+  child.on("exit", (code, signal) => {
+    if (!stopping) fail(`${tail()}\n\n${name} se detuvo (código ${code ?? signal}). Registro: ${LOG}`);
   });
 }
 
@@ -73,7 +86,7 @@ async function waitFor(url, name) {
     if (await fetch(url).then((r) => r.ok, () => false)) return;
     await new Promise((done) => setTimeout(done, 500));
   }
-  fail(`${name} no respondió en un minuto.`);
+  fail(`${tail()}\n\n${name} no respondió en un minuto. Registro: ${LOG}`);
 }
 
 if (Number(process.versions.node.split(".")[0]) < 22)
@@ -101,6 +114,7 @@ if (!existsSync(join(root, "worker", ".env")))
   copyFileSync(join(root, "worker", ".env.example"), join(root, "worker", ".env"));
 
 console.log("\n> Arrancando");
+log = openSync(LOG, "w");
 const apiPort = await findPort(8000);
 const webPort = await findPort(5173);
 const API = `http://127.0.0.1:${apiPort}`;
@@ -116,4 +130,4 @@ launch("La web", "frontend", process.execPath, [
   join("node_modules", "vite", "bin", "vite.js"), "--port", String(webPort), "--strictPort",
 ]);
 await waitFor(WEB, "La web");
-console.log(`\nSTEMLAB está listo: abre ${WEB}\nPara cerrarlo, pulsa Ctrl+C aquí.\n`);
+console.log(`\nSTEMLAB está listo: abre ${WEB}\nPara cerrarlo, pulsa Ctrl+C aquí. Si algo falla, el detalle está en ${LOG}\n`);

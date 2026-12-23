@@ -61,7 +61,11 @@ def main() -> None:
             "Arranca antes la API y copia .env.example a .env."
         )
     storage, repository = open_local(shared)
+    logger.info("cargando el motor %s", settings.engine)
     engine = ENGINES[settings.engine](settings.models_dir)
+    # En local hay un solo worker: lo que siga en curso es de una sesión anterior.
+    if resumed := repository.requeue_interrupted():
+        logger.info("separaciones interrumpidas que se retoman: %d", resumed)
 
     stop = threading.Event()
     for name in (signal.SIGINT, signal.SIGTERM):

@@ -1,5 +1,5 @@
 import { Volume1, Volume2, VolumeX } from "lucide-react";
-import { useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Track } from "../lib/api";
 import { describeAudio } from "../lib/format";
 import type { OriginalPlayer } from "../lib/player";
@@ -12,10 +12,12 @@ interface Props {
   player: OriginalPlayer;
   onSeparate: () => void;
   error: string | null;
+  /** Se dejó de recibir el progreso. */
+  offline: boolean;
 }
 
 /** Canción sin separar. */
-export function Original({ track, player, onSeparate, error }: Props) {
+export function Original({ track, player, onSeparate, error, offline }: Props) {
   const position = usePosition(player);
   const beforeMute = useRef(1);
   const { volume, waveform } = player;
@@ -72,15 +74,39 @@ export function Original({ track, player, onSeparate, error }: Props) {
           onSeek={(seconds) => player.seek(seconds)}
         />
       </section>
-      <SeparationPanel track={track} onSeparate={onSeparate} error={error} />
+      <SeparationPanel track={track} onSeparate={onSeparate} error={error} offline={offline} />
     </div>
   );
 }
 
-function SeparationPanel({ track, onSeparate, error }: Omit<Props, "player">) {
+/** Tiempo restante según el ritmo medido, no una cifra fija. */
+function useRemaining(progress: number): string | null {
+  const start = useRef<{ at: number; progress: number } | null>(null);
+  const [text, setText] = useState<string | null>(null);
+  useEffect(() => {
+    if (progress <= 0) {
+      start.current = null;
+      setText(null);
+    } else if (!start.current) {
+      start.current = { at: Date.now(), progress };
+    } else if (progress > start.current.progress) {
+      const elapsed = (Date.now() - start.current.at) / 1000;
+      const seconds = (elapsed * (1 - progress)) / (progress - start.current.progress);
+      setText(
+        seconds < 60
+          ? "Queda menos de un minuto"
+          : `Quedan unos ${Math.ceil(seconds / 60)} minutos`,
+      );
+    }
+  }, [progress]);
+  return text ?? (progress > 0 ? "Calculando el tiempo restante" : null);
+}
+
+function SeparationPanel({ track, onSeparate, error, offline }: Omit<Props, "player">) {
   const job = track.separation;
   const active = job?.status === "queued" || job?.status === "processing";
   const failure = error ?? (job?.status === "failed" ? job.error : null);
+  const remaining = useRemaining(job?.status === "processing" ? job.progress : 0);
   const percent = Math.round((job?.progress ?? 0) * 100);
 
   return (
@@ -100,6 +126,17 @@ function SeparationPanel({ track, onSeparate, error }: Omit<Props, "player">) {
             value={percent}
             className="mt-3 block h-1.5 w-full appearance-none overflow-hidden rounded-full bg-raised [&::-moz-progress-bar]:bg-ink [&::-webkit-progress-bar]:bg-raised [&::-webkit-progress-value]:bg-ink [&::-webkit-progress-value]:transition-[width] [&::-webkit-progress-value]:duration-500"
           />
+          <p
+            role={offline ? "alert" : undefined}
+            className={`mt-3 text-sm ${offline ? "text-alert" : "text-dim"}`}
+          >
+            {offline
+              ? "Se perdió la conexión con el servidor. La separación puede haberse detenido; continuará cuando vuelva."
+              : job.status === "queued"
+                ? "Empezará en cuanto el motor esté libre."
+                : (remaining ??
+                  "Preparando el audio. Sin GPU, el primer avance puede tardar un minuto.")}
+          </p>
         </div>
       ) : (
         <>

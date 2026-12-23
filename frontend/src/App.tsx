@@ -56,14 +56,18 @@ export function App() {
   const separating = tracks?.some(
     ({ separation: job }) => job?.status === "queued" || job?.status === "processing",
   );
+  const [offline, setOffline] = useState(false);
   useEffect(() => {
     if (!separating) return;
+    let failures = 0;
     let active = true;
     let timer = 0;
     const poll = async () => {
       // Un fallo puntual de red no interrumpe el seguimiento.
       const next = await listTracks().catch(() => null);
       if (!active) return;
+      failures = next ? 0 : failures + 1;
+      setOffline(failures >= 3);
       const jobs = new Map(next?.map((track) => [track.id, track.separation]));
       // Solo se actualizan los trabajos: no debe pisar cargas o borrados simultáneos.
       setTracks(
@@ -76,6 +80,7 @@ export function App() {
     timer = window.setTimeout(poll, 1000);
     return () => {
       active = false;
+      setOffline(false);
       window.clearTimeout(timer);
     };
   }, [separating]);
@@ -212,6 +217,7 @@ export function App() {
                       player={player}
                       onSeparate={() => separate(current)}
                       error={separateError}
+                      offline={offline}
                     />
                   )
                 ) : (

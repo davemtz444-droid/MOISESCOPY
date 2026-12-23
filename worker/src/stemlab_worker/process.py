@@ -28,7 +28,13 @@ class Cancelled(Exception):
 def process(
     job: Job, engine: Engine, storage: Storage, tracks: TrackRepository, jobs: JobQueue
 ) -> None:
+    logged = -1
+
     def report(progress: float) -> None:
+        nonlocal logged
+        if (tenth := int(progress * 10)) > logged:
+            logged = tenth
+            logger.info("progreso track=%s %d %%", job.track_id, round(progress * 100))
         if not jobs.report(job, round(progress, 3)):
             raise Cancelled
 
@@ -37,6 +43,7 @@ def process(
         raise Cancelled
     with storage.local_copy(track.source_key) as source:
         mix = _decode(source, track, engine.sample_rate)
+    logger.info("audio leído track=%s, empieza el modelo", job.track_id)
     report(0)
     stems = engine.separate(mix, lambda p: report(p * _SEPARATION_SHARE))
     try:
