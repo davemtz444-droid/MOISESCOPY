@@ -3,7 +3,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Request
 
 from ..auth import User, current_user
-from ..models import CreatedTrack, CreateTrack, Limits, SignedRequest, Track, Waveform
+from ..models import CreatedTrack, CreateTrack, Limits, SignedRequest, Stem, Track, Waveform
 from ..service import TrackService
 
 
@@ -25,7 +25,7 @@ def limits(service: Service) -> Limits:
 
 @router.get("/tracks")
 def list_tracks(user: CurrentUser, service: Service) -> list[Track]:
-    return service.list(user)
+    return service.library(user)
 
 
 @router.post("/tracks", status_code=201)
@@ -51,6 +51,16 @@ def get_waveform(track_id: str, user: CurrentUser, service: Service) -> Waveform
 @router.get("/tracks/{track_id}/playback")
 def get_playback(track_id: str, user: CurrentUser, service: Service) -> SignedRequest:
     return service.playback(user, track_id)
+
+
+@router.post("/tracks/{track_id}/separate", status_code=202)
+def separate_track(track_id: str, user: CurrentUser, service: Service) -> Track:
+    return service.separate(user, track_id)
+
+
+@router.get("/tracks/{track_id}/stems")
+def get_stems(track_id: str, user: CurrentUser, service: Service) -> list[Stem]:
+    return service.stems(user, track_id)
 
 
 @router.delete("/tracks/{track_id}", status_code=204)

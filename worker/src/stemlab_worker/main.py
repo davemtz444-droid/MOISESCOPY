@@ -1,0 +1,69 @@
+"""Bucle del worker: toma trabajos de la cola y los procesa de uno en uno.
+
+El modelo se carga una sola vez. En la nube, el mismo `process` lo invocará Cloud Tasks.
+"""
+
+import logging
+import signal
+import threading
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+from stemlab_api.config import Settings
+from stemlab_api.models import Job
+from stemlab_api.repository import SqliteTrackRepository
+from stemlab_api.storage import Storage, open_local
+
+from .engine import ENGINES, Engine
+from .process import Cancelled, process
+
+logger = logging.getLogger("stemlab_worker")
+
+MAX_ATTEMPTS = 3
+# Sin noticias en este plazo, el worker murió. Cada segmento informa a los pocos segundos.
+ABANDONED = timedelta(minutes=10)
+
+
+class WorkerSettings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="STEMLAB_WORKER_", extra="ignore")
+
+    engine: str = "htdemucs"
+    models_dir: Path = Path("./models")
+    poll_seconds: float = 1
+
+
+def run_next(engine: Engine, storage: Storage, repository: SqliteTrackRepository) -> Job | None:
+    """Procesa un trabajo. Devuelve None si la cola está vacía."""
+    job = repository.claim(datetime.now(UTC) - ABANDONED, MAX_ATTEMPTS)
+    if job is None:
+        return None
+    logger.info("separando track=%s intento=%d", job.track_id, job.attempts)
+    try:
+        process(job, engine, storage, repository, repository)
+        logger.info("terminado track=%s", job.track_id)
+    except Cancelled:
+        logger.info("cancelado track=%s", job.track_id)
+    except Exception:
+        logger.exception("falló track=%s", job.track_id)
+        repository.fail(job, "No se pudo separar la canción. Inténtalo de nuevo.")
+    return job
+
+
+def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    settings = WorkerSettings()
+    storage, repository = open_local(Settings())
+    engine = ENGINES[settings.engine](settings.models_dir)
+
+    stop = threading.Event()
+    for name in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(name, lambda *_: stop.set())
+    logger.info("esperando trabajos")
+    while not stop.is_set():
+        if run_next(engine, storage, repository) is None:
+            stop.wait(settings.poll_seconds)
+
+
+if __name__ == "__main__":
+    main()

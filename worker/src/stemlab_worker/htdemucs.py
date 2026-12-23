@@ -1,0 +1,84 @@
+"""Motor HTDemucs (4 stems).
+
+Aviso: los pesos no tienen licencia comercial clara. Ver docs/MODELOS-Y-LICENCIAS.md.
+"""
+
+import hashlib
+import logging
+import os
+import urllib.request
+from pathlib import Path
+from uuid import uuid4
+
+import numpy as np
+import torch
+from demucs.apply import apply_model
+from demucs.pretrained import get_model
+
+from .engine import Progress
+
+logger = logging.getLogger(__name__)
+
+_SIGNATURE = "955717e8"
+_FILE = "955717e8-8726e21a.th"
+_URL = f"https://dl.fbaipublicfiles.com/demucs/hybrid_transformer/{_FILE}"
+_SHA256 = "8726e21a993978c7ba086d3872e7608d7d5bfca646ca4aca459ffda844faa8b4"
+_OVERLAP = 0.25
+
+
+def ensure_weights(models_dir: Path) -> None:
+    """Descarga los pesos la primera vez. Los .th ejecutan código al cargarse: se verifica
+    siempre el checksum completo antes de usarlos."""
+    path = models_dir / _FILE
+    if not path.exists():
+        logger.info("descargando pesos de HTDemucs (80 MB)")
+        models_dir.mkdir(parents=True, exist_ok=True)
+        partial = path.with_name(f"{path.name}.{uuid4().hex}.part")
+        try:
+            urllib.request.urlretrieve(_URL, partial)  # noqa: S310 (URL https constante)
+            os.replace(partial, path)
+        finally:
+            partial.unlink(missing_ok=True)
+    with path.open("rb") as file:
+        if hashlib.file_digest(file, "sha256").hexdigest() != _SHA256:
+            raise RuntimeError(f"El checksum de {path} no coincide. Bórralo y vuelve a empezar.")
+
+
+class HTDemucsEngine:
+    name = "htdemucs"
+
+    def __init__(self, models_dir: Path):
+        ensure_weights(models_dir)
+        self._device = "cuda" if torch.cuda.is_available() else "cpu"
+        self._model = get_model(_SIGNATURE, repo=models_dir).to(self._device)
+        self.stems = tuple(self._model.sources)
+        self.sample_rate = int(self._model.samplerate)
+        logger.info("motor %s listo en %s", self.name, self._device)
+
+    def separate(self, mix: np.ndarray, on_progress: Progress) -> np.ndarray:
+        audio = torch.from_numpy(mix)
+        reference = audio.mean(0)
+        mean, scale = reference.mean(), reference.std() + 1e-8
+
+        segment = int(float(self._model.segment) * self.sample_rate)
+        stride = int((1 - _OVERLAP) * segment)
+        # Demucs desplaza el audio hasta medio segundo; de ahí el margen.
+        total = -(-(mix.shape[1] + self.sample_rate // 2) // stride)
+        done = 0
+
+        def callback(event: dict) -> None:
+            nonlocal done
+            if event["state"] == "end":
+                done += 1
+                on_progress(min(1.0, done / total))
+
+        # La canción entera queda en RAM; en la GPU solo entra un segmento cada vez.
+        output = apply_model(
+            self._model,
+            ((audio - mean) / scale)[None],
+            shifts=1,
+            overlap=_OVERLAP,
+            device=self._device,
+            callback=callback,
+        )[0]
+        return output.mul_(scale).add_(mean).cpu().numpy()

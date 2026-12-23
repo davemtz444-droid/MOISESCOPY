@@ -7,6 +7,7 @@ pedir URL, subir directamente y confirmar.
 
 import hashlib
 import hmac
+import json
 import shutil
 import time
 from collections.abc import AsyncIterator, Iterator
@@ -17,16 +18,19 @@ from typing import Protocol
 from urllib.parse import quote, urlencode
 from uuid import uuid4
 
+from .config import Settings
 from .errors import Conflict, Forbidden, NotFound, TooLarge
 from .models import SignedRequest
+from .repository import SqliteTrackRepository
 
 
 class Storage(Protocol):
     def sign_upload(self, key: str, size: int, ttl: int) -> SignedRequest: ...
-    def sign_download(self, key: str, ttl: int) -> SignedRequest: ...
+    def sign_download(self, key: str, ttl: int, filename: str = "") -> SignedRequest: ...
     def size(self, key: str) -> int | None: ...
     def read(self, key: str) -> bytes: ...
     def write(self, key: str, data: bytes) -> None: ...
+    def write_file(self, key: str, source: Path) -> None: ...
     def delete_prefix(self, prefix: str) -> None: ...
     def local_copy(self, key: str): ...
 
@@ -41,28 +45,35 @@ class LocalStorage:
 
     # --- URLs firmadas ---
 
-    def _signature(self, method: str, key: str, size: int, expires: int) -> str:
-        message = f"{method}\n{key}\n{size}\n{expires}".encode()
+    def _signature(self, method: str, key: str, size: int, expires: int, filename: str) -> str:
+        message = json.dumps([method, key, size, expires, filename]).encode()
         return hmac.new(self._secret, message, hashlib.sha256).hexdigest()
 
-    def _sign(self, method: str, key: str, size: int, ttl: int) -> SignedRequest:
+    def _sign(
+        self, method: str, key: str, size: int, ttl: int, filename: str = ""
+    ) -> SignedRequest:
         expires = int(time.time()) + ttl
-        signature = self._signature(method, key, size, expires)
-        query = urlencode({"size": size, "expires": expires, "signature": signature})
+        signature = self._signature(method, key, size, expires, filename)
+        query = {"size": size, "expires": expires, "signature": signature}
+        if filename:
+            query["filename"] = filename
         return SignedRequest(
             method=method,
-            url=f"{self.ROUTE}/{quote(key)}?{query}",
+            url=f"{self.ROUTE}/{quote(key)}?{urlencode(query)}",
             expires_at=datetime.fromtimestamp(expires, UTC),
         )
 
     def sign_upload(self, key: str, size: int, ttl: int) -> SignedRequest:
         return self._sign("PUT", key, size, ttl)
 
-    def sign_download(self, key: str, ttl: int) -> SignedRequest:
-        return self._sign("GET", key, 0, ttl)
+    def sign_download(self, key: str, ttl: int, filename: str = "") -> SignedRequest:
+        """Con `filename`, el navegador descarga el archivo con ese nombre."""
+        return self._sign("GET", key, 0, ttl, filename)
 
-    def verify(self, method: str, key: str, size: int, expires: int, signature: str) -> None:
-        expected = self._signature(method, key, size, expires)
+    def verify(
+        self, method: str, key: str, size: int, expires: int, signature: str, filename: str = ""
+    ) -> None:
+        expected = self._signature(method, key, size, expires, filename)
         if not hmac.compare_digest(expected.encode(), signature.encode()):
             raise Forbidden("El enlace no es válido.")
         if expires < time.time():
@@ -113,6 +124,11 @@ class LocalStorage:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
 
+    def write_file(self, key: str, source: Path) -> None:
+        path = self.path(key)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, path)
+
     def delete_prefix(self, prefix: str) -> None:
         shutil.rmtree(self.path(prefix), ignore_errors=True)
 
@@ -120,3 +136,11 @@ class LocalStorage:
     def local_copy(self, key: str) -> Iterator[Path]:
         """Ruta en disco del objeto. En la nube descargará a un temporal y lo borrará."""
         yield self.path(key)
+
+
+def open_local(settings: Settings) -> tuple[LocalStorage, SqliteTrackRepository]:
+    """Los proveedores locales, iguales para la API y para el worker."""
+    return (
+        LocalStorage(settings.data_dir / "objects", settings.signing_secret.get_secret_value()),
+        SqliteTrackRepository(settings.data_dir / "stemlab.db"),
+    )

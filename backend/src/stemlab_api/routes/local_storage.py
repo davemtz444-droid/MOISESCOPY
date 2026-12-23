@@ -19,13 +19,14 @@ def build_router(storage: LocalStorage) -> APIRouter:
         return Response(status_code=204)
 
     @router.get("/{key:path}")
-    def download(key: str, size: int, expires: int, signature: str):
-        storage.verify("GET", key, size, expires, signature)
+    def download(key: str, size: int, expires: int, signature: str, filename: str = ""):
+        storage.verify("GET", key, size, expires, signature, filename)
         path = storage.path(key)
         if not path.is_file():
             raise NotFound("El archivo ya no existe.")
         return FileResponse(
             path,
+            filename=filename or None,
             media_type=_MEDIA_TYPES.get(path.suffix, "application/octet-stream"),
             headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private"},
         )

@@ -12,13 +12,15 @@ from .errors import AppError, Conflict, InvalidAudio, NotFound, TooLarge
 from .models import (
     CreatedTrack,
     CreateTrack,
+    JobStatus,
     Limits,
     SignedRequest,
+    Stem,
     Track,
     TrackStatus,
     Waveform,
 )
-from .repository import TrackRepository
+from .repository import JobQueue, TrackRepository
 from .storage import Storage
 
 logger = logging.getLogger(__name__)
@@ -28,10 +30,13 @@ _ANALYSIS_ABANDONED = timedelta(minutes=5)
 
 
 class TrackService:
-    def __init__(self, settings: Settings, storage: Storage, tracks: TrackRepository):
+    def __init__(
+        self, settings: Settings, storage: Storage, tracks: TrackRepository, jobs: JobQueue
+    ):
         self._settings = settings
         self._storage = storage
         self._tracks = tracks
+        self._jobs = jobs
 
     def limits(self) -> Limits:
         return Limits(
@@ -112,7 +117,7 @@ class TrackService:
             raise NotFound("No se encontró la canción.")
         return track
 
-    def list(self, user: User) -> list[Track]:
+    def library(self, user: User) -> list[Track]:
         return self._tracks.list_ready(user.id)
 
     def waveform(self, user: User, track_id: str) -> Waveform:
@@ -124,6 +129,31 @@ class TrackService:
         return self._storage.sign_download(
             track.source_key, self._settings.playback_url_ttl_seconds
         )
+
+    def separate(self, user: User, track_id: str) -> Track:
+        """Encola la separación. Repetirlo no duplica el trabajo; tras un fallo, reintenta."""
+        self._ready(user, track_id)
+        self._jobs.enqueue(user.id, track_id)
+        return self.get(user, track_id)
+
+    def stems(self, user: User, track_id: str) -> list[Stem]:
+        track = self._ready(user, track_id)
+        if track.separation is None or track.separation.status is not JobStatus.SUCCEEDED:
+            raise Conflict("La canción todavía no está separada.", code="not_separated")
+        ttl = self._settings.playback_url_ttl_seconds
+        return [
+            Stem(
+                name=name,
+                playback=self._storage.sign_download(track.stem_key(name), ttl),
+                download=self._storage.sign_download(
+                    track.stem_key(name), ttl, f"{track.title} - {name}.wav"
+                ),
+                waveform=Waveform.model_validate_json(
+                    self._storage.read(track.stem_waveform_key(name))
+                ),
+            )
+            for name in track.separation.stems
+        ]
 
     def delete(self, user: User, track_id: str) -> None:
         """Idempotente: borrar lo que ya no existe (o no es suyo) no hace nada."""

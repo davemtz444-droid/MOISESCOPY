@@ -20,6 +20,28 @@ class AudioInfo(BaseModel):
     channels: int
 
 
+class JobStatus(StrEnum):
+    QUEUED = "queued"
+    PROCESSING = "processing"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+
+
+class Job(BaseModel):
+    """Separación de una canción. Hay como máximo una por canción."""
+
+    track_id: str = Field(exclude=True)
+    owner_id: str = Field(exclude=True)
+    status: JobStatus
+    progress: float = 0
+    attempts: int = Field(default=0, exclude=True)
+    engine: str | None = None
+    stems: list[str] = []
+    error: str | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
 class Track(BaseModel):
     id: str
     owner_id: str = Field(exclude=True)
@@ -30,6 +52,7 @@ class Track(BaseModel):
     created_at: datetime
     updated_at: datetime
     audio: AudioInfo | None = None
+    separation: Job | None = None
 
     # Todo objeto cuelga del propietario: las reglas de acceso en la nube
     # pueden aplicarse por prefijo.
@@ -44,6 +67,12 @@ class Track(BaseModel):
     @property
     def waveform_key(self) -> str:
         return f"{self.prefix}/waveform.json"
+
+    def stem_key(self, stem: str) -> str:
+        return f"{self.prefix}/stems/{stem}.wav"
+
+    def stem_waveform_key(self, stem: str) -> str:
+        return f"{self.prefix}/stems/{stem}.json"
 
 
 class Waveform(BaseModel):
@@ -63,6 +92,13 @@ class SignedRequest(BaseModel):
     url: str
     headers: dict[str, str] = {}
     expires_at: datetime
+
+
+class Stem(BaseModel):
+    name: str
+    playback: SignedRequest
+    download: SignedRequest
+    waveform: Waveform
 
 
 class CreatedTrack(BaseModel):

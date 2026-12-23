@@ -77,6 +77,21 @@ def analyze(
     return info, waveform
 
 
+def decode_command(path: Path, extension: str, sample_rate: int, channels: int) -> list[str]:
+    """Orden que escribe el audio en stdout: float32 intercalado, a la frecuencia pedida."""
+    return [
+        "ffmpeg", "-v", "error", "-nostdin", *_input_args(path, FORMATS[extension][0]),
+        "-map", "0:a:0", "-ac", str(channels), "-ar", str(sample_rate), "-f", "f32le", "pipe:1",
+    ]  # fmt: skip
+
+
+def waveform_of(samples: np.ndarray) -> Waveform:
+    """Forma de onda de un array (canales, muestras)."""
+    padding = -samples.shape[1] % _BLOCK_FRAMES
+    blocks = np.pad(samples, ((0, 0), (0, padding))).reshape(samples.shape[0], -1, _BLOCK_FRAMES)
+    return _to_waveform(np.abs(blocks).max(axis=(0, 2)), np.square(blocks).mean(axis=(0, 2)))
+
+
 def _check_signature(path: Path, extension: str, label: str) -> None:
     with path.open("rb") as file:
         head = file.read(12)

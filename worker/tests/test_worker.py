@@ -1,0 +1,164 @@
+import io
+import subprocess
+import wave
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import numpy as np
+import pytest
+from fastapi.testclient import TestClient
+from stemlab_api.config import Settings
+from stemlab_api.main import create_app
+from stemlab_api.storage import open_local
+
+from stemlab_worker.main import run_next
+from stemlab_worker.process import write_wav
+
+MODELS = Path(__file__).parent.parent / "models"
+
+
+class SplitEngine:
+    """Doble de prueba para la cola y los archivos; no es un separador."""
+
+    name = "doble"
+    stems = ("a", "b")
+    sample_rate = 44100
+
+    def __init__(self, gains=(0.75, 0.25), before=lambda: None):
+        self.gains, self.before = gains, before
+
+    def separate(self, mix, on_progress):
+        self.before()
+        on_progress(0.5)
+        return np.stack([mix * gain for gain in self.gains])
+
+
+@pytest.fixture
+def world(tmp_path):
+    settings = Settings(_env_file=None, data_dir=tmp_path / "data", allowed_hosts=["testserver"])
+    with TestClient(create_app(settings)) as client:
+        client.storage, client.repository = open_local(settings)
+        client.root = settings.data_dir / "objects"
+        yield client
+
+
+@pytest.fixture
+def track(world, tmp_path):
+    path = tmp_path / "x.flac"
+    # Acorde con graves y agudos, a 48 kHz para forzar la conversión de frecuencia.
+    source = "aevalsrc='0.3*sin(2*PI*80*t)+0.3*sin(2*PI*900*t)':s=48000:d=3"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", source, str(path)], check=True)
+    data = path.read_bytes()
+    body = {"filename": "Canción.flac", "size_bytes": len(data)}
+    created = world.post("/v1/tracks", json=body).json()
+    world.put(created["upload"]["url"], content=data)
+    url = f"/v1/tracks/{created['track']['id']}"
+    assert world.post(f"{url}/complete").status_code == 200
+    return url
+
+
+def run(world, engine):
+    return run_next(engine, world.storage, world.repository)
+
+
+def read_wav(data):
+    with wave.open(io.BytesIO(data)) as file:
+        raw = np.frombuffer(file.readframes(file.getnframes()), "u1").reshape(-1, 3)
+        wide = np.zeros((len(raw), 4), "u1")
+        wide[:, 1:] = raw
+        values = wide.view("<i4").reshape(-1, file.getnchannels()) / 2**31
+        return file.getparams(), values.T
+
+
+def test_full_cycle(world, track):
+    assert world.get(track).json()["separation"] is None
+    assert world.get(f"{track}/stems").json()["error"]["code"] == "not_separated"
+    response = world.post(f"{track}/separate")
+    assert response.status_code == 202
+    assert response.json()["separation"]["status"] == "queued"
+    run(world, SplitEngine())
+    job = world.get("/v1/tracks").json()[0]["separation"]
+    assert (job["status"], job["progress"], job["stems"]) == ("succeeded", 1, ["a", "b"])
+
+    stems = world.get(f"{track}/stems").json()
+    params, samples = read_wav(world.get(stems[0]["playback"]["url"]).content)
+    assert (params.sampwidth, params.framerate, params.nchannels) == (3, 44100, 2)
+    assert params.nframes == pytest.approx(3 * 44100, abs=50)
+    assert np.abs(samples).max() == pytest.approx(0.45, abs=0.02)
+    assert max(stems[0]["waveform"]["peak"]) == pytest.approx(0.45, abs=0.02)
+    disposition = world.get(stems[0]["download"]["url"]).headers["content-disposition"]
+    assert "attachment" in disposition and "Canci%C3%B3n%20-%20a.wav" in disposition
+    renamed = stems[0]["download"]["url"].replace("filename=Canci", "filename=Otra")
+    assert world.get(renamed).status_code == 403
+
+
+def test_loud_stems_keep_their_balance(world, track):
+    world.post(f"{track}/separate")
+    run(world, SplitEngine(gains=(4, 1)))
+    stems = world.get(f"{track}/stems").json()
+    loud, soft = (np.abs(read_wav(world.get(s["playback"]["url"]).content)[1]).max() for s in stems)
+    assert loud == pytest.approx(1, abs=1e-4)
+    assert loud / soft == pytest.approx(4, abs=0.01)
+
+
+def test_requesting_twice_does_not_duplicate(world, track):
+    world.post(f"{track}/separate")
+    world.post(f"{track}/separate")
+    assert run(world, SplitEngine())
+    assert world.post(f"{track}/separate").json()["separation"]["status"] == "succeeded"
+    assert run(world, SplitEngine()) is None
+
+
+def test_failure_is_reported_and_can_be_retried(world, track):
+    world.post(f"{track}/separate")
+    run(world, SplitEngine(before=lambda: 1 / 0))
+    job = world.get(track).json()["separation"]
+    assert job["status"] == "failed" and "No se pudo separar" in job["error"]
+    assert world.post(f"{track}/separate").json()["separation"]["status"] == "queued"
+    run(world, SplitEngine())
+    assert world.get(track).json()["separation"]["status"] == "succeeded"
+
+
+def test_deleting_cancels_and_leaves_nothing(world, track):
+    world.post(f"{track}/separate")
+    run(world, SplitEngine(before=lambda: world.delete(track)))
+    assert world.get(track).status_code == 404
+    assert [p for p in world.root.rglob("*") if p.is_file()] == []
+
+
+def test_dead_worker_is_replaced_and_cannot_overwrite(world, track):
+    world.post(f"{track}/separate")
+    queue, now = world.repository, datetime.now(UTC)
+    first = queue.claim(now - timedelta(minutes=10), 2)
+    assert queue.claim(now - timedelta(minutes=10), 2) is None
+    future = now + timedelta(minutes=10)
+    second = queue.claim(future, 2)
+    assert second.attempts == 2
+    assert not queue.report(first, 0.9)
+    assert queue.report(second, 0.1)
+    assert queue.claim(future, 2) is None  # Agotó los intentos.
+    assert world.get(track).json()["separation"]["status"] == "failed"
+
+
+def test_wav_header_is_44_bytes(tmp_path):
+    write_wav(tmp_path / "a.wav", np.zeros((2, 100), np.float32), 44100)
+    data = (tmp_path / "a.wav").read_bytes()
+    assert data[36:40] == b"data" and len(data) == 44 + 100 * 6
+
+
+@pytest.mark.skipif(not list(MODELS.glob("*.th")), reason="faltan los pesos: arranca el worker")
+def test_htdemucs_separates_bass_from_the_rest(world, track):
+    from stemlab_worker.htdemucs import HTDemucsEngine
+
+    world.post(f"{track}/separate")
+    run(world, HTDemucsEngine(MODELS))
+    stems = {s["name"]: s for s in world.get(f"{track}/stems").json()}
+    assert set(stems) == {"vocals", "drums", "bass", "other"}
+
+    def level(name, hertz):
+        _, samples = read_wav(world.get(stems[name]["playback"]["url"]).content)
+        spectrum = np.abs(np.fft.rfft(samples.mean(0)))
+        return spectrum[int(hertz * samples.shape[1] / 44100)]
+
+    assert level("bass", 80) > 10 * level("bass", 900)
+    assert level("other", 900) > 10 * level("other", 80)

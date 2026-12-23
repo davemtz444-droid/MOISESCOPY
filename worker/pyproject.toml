@@ -1,0 +1,47 @@
+[project]
+name = "stemlab-worker"
+version = "0.1.0"
+description = "Worker de STEMLAB: separa canciones en stems"
+requires-python = ">=3.12"
+dependencies = [
+    "demucs>=4.1,<5",
+    "numpy>=2.0",
+    "stemlab-api",
+    "torch>=2.6",
+]
+
+[project.scripts]
+stemlab-worker = "stemlab_worker.main:main"
+
+[dependency-groups]
+dev = ["pytest>=8.3", "ruff>=0.8"]
+
+[tool.uv.sources]
+stemlab-api = { path = "../backend", editable = true }
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/stemlab_worker"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "S"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S101", "S603", "S607"]
+
+# PyTorch dejó de publicar versiones recientes para Mac con Intel.
+[tool.uv]
+environments = [
+    "sys_platform == 'linux'",
+    "sys_platform == 'win32'",
+    "sys_platform == 'darwin' and platform_machine == 'arm64'",
+]

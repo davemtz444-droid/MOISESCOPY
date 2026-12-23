@@ -1,5 +1,6 @@
 """Persistencia de canciones. `TrackRepository` es el contrato para Firestore (Fase 5)."""
 
+import json
 import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -7,7 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Protocol
 
-from .models import AudioInfo, Track, TrackStatus
+from .models import AudioInfo, Job, JobStatus, Track, TrackStatus
 
 
 class TrackRepository(Protocol):
@@ -19,6 +20,16 @@ class TrackRepository(Protocol):
     def finish_analysis(self, owner_id: str, track_id: str, audio: AudioInfo) -> bool: ...
     def delete(self, owner_id: str, track_id: str) -> None: ...
     def list_unfinished(self, before: datetime) -> list[Track]: ...
+
+
+class JobQueue(Protocol):
+    """Cola de separaciones. Con Cloud Tasks (Fase 5), `claim` lo reemplaza la entrega HTTP."""
+
+    def enqueue(self, owner_id: str, track_id: str) -> None: ...
+    def claim(self, abandoned_before: datetime, max_attempts: int) -> Job | None: ...
+    def report(self, job: Job, progress: float) -> bool: ...
+    def succeed(self, job: Job, engine: str, stems: list[str]) -> bool: ...
+    def fail(self, job: Job, message: str) -> None: ...
 
 
 _SCHEMA = """
@@ -34,6 +45,18 @@ CREATE TABLE IF NOT EXISTS tracks (
     audio TEXT
 );
 CREATE INDEX IF NOT EXISTS tracks_by_owner ON tracks (owner_id, created_at DESC);
+CREATE TABLE IF NOT EXISTS jobs (
+    track_id TEXT PRIMARY KEY REFERENCES tracks (id) ON DELETE CASCADE,
+    owner_id TEXT NOT NULL,
+    status TEXT NOT NULL,
+    progress REAL NOT NULL,
+    attempts INTEGER NOT NULL,
+    engine TEXT,
+    stems TEXT NOT NULL,
+    error TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
 """
 
 
@@ -58,6 +81,7 @@ class SqliteTrackRepository:
     def _connect(self) -> Iterator[sqlite3.Connection]:
         db = sqlite3.connect(self._path, timeout=10)
         db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys=ON")
         try:
             with db:
                 yield db
@@ -69,6 +93,16 @@ class SqliteTrackRepository:
         data = dict(row)
         audio = data.pop("audio")
         return Track(**data, audio=AudioInfo.model_validate_json(audio) if audio else None)
+
+    @staticmethod
+    def _job(row: sqlite3.Row) -> Job:
+        data = dict(row)
+        return Job(**{**data, "stems": json.loads(data["stems"])})
+
+    def _with_jobs(self, db: sqlite3.Connection, owner_id: str, tracks: list[Track]) -> list[Track]:
+        rows = db.execute("SELECT * FROM jobs WHERE owner_id = ?", (owner_id,)).fetchall()
+        jobs = {row["track_id"]: self._job(row) for row in rows}
+        return [track.model_copy(update={"separation": jobs.get(track.id)}) for track in tracks]
 
     def add(self, track: Track) -> None:
         with self._connect() as db:
@@ -91,7 +125,7 @@ class SqliteTrackRepository:
             row = db.execute(
                 "SELECT * FROM tracks WHERE id = ? AND owner_id = ?", (track_id, owner_id)
             ).fetchone()
-        return self._track(row) if row else None
+            return self._with_jobs(db, owner_id, [self._track(row)])[0] if row else None
 
     def list_ready(self, owner_id: str) -> list[Track]:
         with self._connect() as db:
@@ -99,7 +133,7 @@ class SqliteTrackRepository:
                 "SELECT * FROM tracks WHERE owner_id = ? AND status = ? ORDER BY created_at DESC",
                 (owner_id, TrackStatus.READY),
             ).fetchall()
-        return [self._track(row) for row in rows]
+            return self._with_jobs(db, owner_id, [self._track(row) for row in rows])
 
     def claim_analysis(self, owner_id: str, track_id: str, abandoned_before: datetime) -> bool:
         """Reserva el análisis. Solo una petición gana; recupera los que un proceso caído dejó."""
@@ -155,3 +189,69 @@ class SqliteTrackRepository:
                 (TrackStatus.READY, _stamp(before)),
             ).fetchall()
         return [self._track(row) for row in rows]
+
+    # --- Cola de separaciones ---
+
+    def enqueue(self, owner_id: str, track_id: str) -> None:
+        """Crea el trabajo, o reinicia uno fallido. Si ya está en curso o hecho, no lo toca."""
+        now = _now()
+        with self._connect() as db:
+            db.execute(
+                """INSERT INTO jobs VALUES (?, ?, ?, 0, 0, NULL, '[]', NULL, ?, ?)
+                   ON CONFLICT (track_id) DO UPDATE SET
+                     status = excluded.status, progress = 0, attempts = 0, error = NULL,
+                     created_at = excluded.created_at, updated_at = excluded.updated_at
+                   WHERE jobs.status = ?""",
+                (track_id, owner_id, JobStatus.QUEUED, now, now, JobStatus.FAILED),
+            )
+
+    def claim(self, abandoned_before: datetime, max_attempts: int) -> Job | None:
+        """Toma el trabajo más antiguo, o uno cuyo worker dejó de dar señales."""
+        stale = (JobStatus.PROCESSING, _stamp(abandoned_before))
+        with self._connect() as db:
+            db.execute(
+                """UPDATE jobs SET status = ?, error = ?, updated_at = ?
+                   WHERE status = ? AND updated_at < ? AND attempts >= ?""",
+                (
+                    JobStatus.FAILED,
+                    "La separación se interrumpió varias veces. Inténtalo de nuevo.",
+                    _now(),
+                    *stale,
+                    max_attempts,
+                ),
+            )
+            row = db.execute(
+                """UPDATE jobs SET status = ?, progress = 0, attempts = attempts + 1, updated_at = ?
+                   WHERE track_id = (
+                     SELECT track_id FROM jobs
+                     WHERE status = ? OR (status = ? AND updated_at < ?)
+                     ORDER BY created_at LIMIT 1)
+                   RETURNING *""",
+                (JobStatus.PROCESSING, _now(), JobStatus.QUEUED, *stale),
+            ).fetchone()
+        return self._job(row) if row else None
+
+    def _update_claimed(self, job: Job, changes: str, values: tuple) -> bool:
+        # `attempts` identifica la reserva: un worker dado por muerto que revive no
+        # puede pisar el trabajo de quien lo sustituyó.
+        with self._connect() as db:
+            cursor = db.execute(
+                f"UPDATE jobs SET {changes}, updated_at = ? "  # noqa: S608 (texto constante)
+                "WHERE track_id = ? AND status = ? AND attempts = ?",
+                (*values, _now(), job.track_id, JobStatus.PROCESSING, job.attempts),
+            )
+            return cursor.rowcount == 1
+
+    def report(self, job: Job, progress: float) -> bool:
+        """Guarda el progreso. Falso si el trabajo ya no es de este worker (o se eliminó)."""
+        return self._update_claimed(job, "progress = ?", (progress,))
+
+    def succeed(self, job: Job, engine: str, stems: list[str]) -> bool:
+        return self._update_claimed(
+            job,
+            "status = ?, progress = 1, engine = ?, stems = ?",
+            (JobStatus.SUCCEEDED, engine, json.dumps(stems)),
+        )
+
+    def fail(self, job: Job, message: str) -> None:
+        self._update_claimed(job, "status = ?, error = ?", (JobStatus.FAILED, message))
