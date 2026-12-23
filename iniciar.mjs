@@ -2,7 +2,7 @@
 // Con --medir, busca la configuración más rápida para este equipo y termina.
 // Comprueba los requisitos, instala lo que falte y lanza la API, el motor y la web.
 import { spawn, spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, openSync, readFileSync } from "node:fs";
+import { copyFileSync, existsSync, openSync, readFileSync, statSync } from "node:fs";
 import { createServer } from "node:net";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -109,7 +109,10 @@ for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => stop(0));
 
 install("Preparando la API", "backend", "uv", ["sync", "--no-dev"]);
 install("Preparando el motor (la primera vez descarga varios GB)", "worker", "uv", ["sync", "--no-dev"]);
-if (!existsSync(join(root, "frontend", "node_modules")))
+// npm deja aquí constancia de lo instalado: si una actualización trae piezas nuevas, es más antiguo.
+const installed = join(root, "frontend", "node_modules", ".package-lock.json");
+const wanted = join(root, "frontend", "package-lock.json");
+if (!existsSync(installed) || statSync(installed).mtimeMs < statSync(wanted).mtimeMs)
   install("Preparando la web", "frontend", "npm", ["ci"]);
 if (!existsSync(join(root, "worker", ".env")))
   copyFileSync(join(root, "worker", ".env.example"), join(root, "worker", ".env"));
