@@ -9,8 +9,6 @@ import { fileURLToPath } from "node:url";
 const root = dirname(fileURLToPath(import.meta.url));
 const windows = process.platform === "win32";
 const mac = process.platform === "darwin";
-const API = "http://127.0.0.1:8000";
-const WEB = "http://localhost:5173";
 const children = [];
 let stopping = false;
 
@@ -54,12 +52,20 @@ function launch(name, folder, command, args) {
   });
 }
 
-function checkPort(port) {
+function isFree(port, host) {
   return new Promise((done) => {
     const server = createServer();
-    server.once("error", () => fail(`El puerto ${port} está ocupado. ¿STEMLAB ya está abierto?`));
-    server.listen(port, "127.0.0.1", () => server.close(done));
+    // Sin IPv6 en el equipo no hay nada que comprobar en ::1.
+    server.once("error", ({ code }) => done(code === "EADDRNOTAVAIL" || code === "EAFNOSUPPORT"));
+    server.listen(port, host, () => server.close(() => done(true)));
   });
+}
+
+/** El primer puerto libre desde el preferido: otro proyecto puede estar usando ese. */
+async function findPort(preferred) {
+  for (let port = preferred; port < preferred + 50; port++)
+    if ((await isFree(port, "127.0.0.1")) && (await isFree(port, "::1"))) return port;
+  fail(`No hay puertos libres entre ${preferred} y ${preferred + 49}.`);
 }
 
 async function waitFor(url, name) {
@@ -85,8 +91,6 @@ if (missing.length)
 if (mac && process.arch !== "arm64")
   fail("El motor necesita un Mac con Apple Silicon (M1 o posterior): PyTorch ya no admite Intel.");
 
-await checkPort(8000);
-await checkPort(5173);
 for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => stop(0));
 
 install("Preparando la API", "backend", "uv", ["sync", "--no-dev"]);
@@ -97,14 +101,19 @@ if (!existsSync(join(root, "worker", ".env")))
   copyFileSync(join(root, "worker", ".env.example"), join(root, "worker", ".env"));
 
 console.log("\n> Arrancando");
+const apiPort = await findPort(8000);
+const webPort = await findPort(5173);
+const API = `http://127.0.0.1:${apiPort}`;
+const WEB = `http://localhost:${webPort}`;
+process.env.STEMLAB_API_URL = API; // La web reenvía /v1 a esta dirección.
 launch("La API", "backend", "uv", [
-  "run", "--no-sync", "uvicorn", "stemlab_api.main:create_app", "--factory", "--port", "8000", "--no-access-log",
+  "run", "--no-sync", "uvicorn", "stemlab_api.main:create_app", "--factory", "--port", String(apiPort), "--no-access-log",
 ]);
 await waitFor(`${API}/healthz`, "La API");
 launch("El motor", "worker", "uv", ["run", "--no-sync", "stemlab-worker"]);
 // Sin pasar por npm, que no reenvía la señal de cierre.
 launch("La web", "frontend", process.execPath, [
-  join("node_modules", "vite", "bin", "vite.js"), "--port", "5173", "--strictPort",
+  join("node_modules", "vite", "bin", "vite.js"), "--port", String(webPort), "--strictPort",
 ]);
 await waitFor(WEB, "La web");
 console.log(`\nSTEMLAB está listo: abre ${WEB}\nPara cerrarlo, pulsa Ctrl+C aquí.\n`);

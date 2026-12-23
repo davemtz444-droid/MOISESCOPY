@@ -22,8 +22,8 @@ otros con HTDemucs, y se mezclan en una consola con faders. Todavía no hay cuen
 node iniciar.mjs
 ```
 
-Comprueba los requisitos, instala las dependencias y arranca todo en <http://localhost:5173>. Se
-cierra con Ctrl+C. No funciona en Mac con Intel, que PyTorch ya no admite.
+Comprueba los requisitos, instala las dependencias y arranca todo. Al terminar muestra la
+dirección que hay que abrir, normalmente <http://localhost:5173>. Se cierra con Ctrl+C. No funciona en Mac con Intel, que PyTorch ya no admite.
 
 ### Por partes, para desarrollar
 
