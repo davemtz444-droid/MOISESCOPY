@@ -22,6 +22,8 @@ class TrackRepository(Protocol):
     def list_unfinished(self, before: datetime) -> list[Track]: ...
     def set_harmony(self, track: Track, status: HarmonyStatus) -> None: ...
     def next_without_harmony(self) -> Track | None: ...
+    def set_instruments(self, track: Track, found: list[str]) -> None: ...
+    def next_without_instruments(self) -> Track | None: ...
 
 
 class JobQueue(Protocol):
@@ -45,7 +47,8 @@ CREATE TABLE IF NOT EXISTS tracks (
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     audio TEXT,
-    harmony TEXT
+    harmony TEXT,
+    instruments TEXT
 );
 CREATE INDEX IF NOT EXISTS tracks_by_owner ON tracks (owner_id, created_at DESC);
 CREATE TABLE IF NOT EXISTS jobs (
@@ -89,10 +92,11 @@ class SqliteTrackRepository:
             columns = {row["name"] for row in db.execute("PRAGMA table_info(jobs)")}
             if "requested" not in columns:
                 db.execute(_ADD_REQUESTED)
-            # Y las anteriores al análisis de acordes.
+            # Y las anteriores a los análisis de acordes y de instrumentos.
             columns = {row["name"] for row in db.execute("PRAGMA table_info(tracks)")}
-            if "harmony" not in columns:
-                db.execute("ALTER TABLE tracks ADD COLUMN harmony TEXT")
+            for name in ("harmony", "instruments"):
+                if name not in columns:
+                    db.execute(f"ALTER TABLE tracks ADD COLUMN {name} TEXT")
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
@@ -109,7 +113,12 @@ class SqliteTrackRepository:
     def _track(row: sqlite3.Row) -> Track:
         data = dict(row)
         audio = data.pop("audio")
-        return Track(**data, audio=AudioInfo.model_validate_json(audio) if audio else None)
+        instruments = data.pop("instruments")
+        return Track(
+            **data,
+            audio=AudioInfo.model_validate_json(audio) if audio else None,
+            instruments=json.loads(instruments) if instruments else None,
+        )
 
     @staticmethod
     def _job(row: sqlite3.Row) -> Job:
@@ -230,7 +239,27 @@ class SqliteTrackRepository:
             ).fetchone()
             return self._with_jobs(db, row["owner_id"], [self._track(row)])[0] if row else None
 
+    def set_instruments(self, track: Track, found: list[str]) -> None:
+        with self._connect() as db:
+            db.execute(
+                "UPDATE tracks SET instruments = ? WHERE id = ?", (json.dumps(found), track.id)
+            )
+
+    def next_without_instruments(self) -> Track | None:
+        with self._connect() as db:
+            row = db.execute(
+                """SELECT * FROM tracks WHERE status = ? AND instruments IS NULL
+                   ORDER BY created_at DESC LIMIT 1""",
+                (TrackStatus.READY,),
+            ).fetchone()
+            return self._track(row) if row else None
+
     # --- Cola de separaciones ---
+
+    def has_queued(self) -> bool:
+        with self._connect() as db:
+            query = "SELECT 1 FROM jobs WHERE status = ? LIMIT 1"
+            return db.execute(query, (JobStatus.QUEUED,)).fetchone() is not None
 
     def enqueue(self, owner_id: str, track_id: str, requested: list[str]) -> None:
         """Crea el trabajo, o lo reinicia si falló o si terminó con otras pistas.

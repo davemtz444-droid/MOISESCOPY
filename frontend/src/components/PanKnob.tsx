@@ -76,7 +76,7 @@ export function PanKnob({ label, value, color, onChange }: Props) {
             stroke={`var(${color})`}
           />
         )}
-        <circle cx="20" cy="20" r="12" fill="#454e4a" />
+        <circle cx="20" cy="20" r="12" fill="var(--color-line)" />
         <path d={`M${point(angle, 5)}L${point(angle, 11.5)}`} stroke="var(--color-ink)" />
       </svg>
       <span className="text-xs text-dim tabular-nums">{formatPan(value)}</span>

@@ -101,8 +101,10 @@ class Track(BaseModel):
     updated_at: datetime
     audio: AudioInfo | None = None
     separation: Job | None = None
-    # Vacío mientras no se ha analizado.
+    # Estos dos, vacíos mientras no se han analizado.
     harmony: HarmonyStatus | None = None
+    # Instrumentos reconocidos. Los de `StemChoice` se pueden separar; los demás solo se avisan.
+    instruments: list[str] | None = None
 
     # Todo objeto cuelga del propietario: las reglas de acceso en la nube
     # pueden aplicarse por prefijo.

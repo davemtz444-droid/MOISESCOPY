@@ -1,4 +1,4 @@
-// Arranca STEMLAB completo en local: node iniciar.mjs
+// Arranca Pistea completo en local: node iniciar.mjs
 // Con --medir, busca la configuración más rápida para este equipo y termina.
 // Comprueba los requisitos, instala lo que falte y lanza la API, el motor y la web.
 import { spawn, spawnSync } from "node:child_process";
@@ -139,4 +139,4 @@ launch("La web", "frontend", process.execPath, [
   join("node_modules", "vite", "bin", "vite.js"), "--port", String(webPort), "--strictPort",
 ]);
 await waitFor(WEB, "La web");
-console.log(`\nSTEMLAB está listo: abre ${WEB}\nPara cerrarlo, pulsa Ctrl+C aquí. Si algo falla, el detalle está en ${LOG}\n`);
+console.log(`\nPistea está listo: abre ${WEB}\nPara cerrarlo, pulsa Ctrl+C aquí. Si algo falla, el detalle está en ${LOG}\n`);

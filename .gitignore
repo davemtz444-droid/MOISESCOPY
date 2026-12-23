@@ -16,6 +16,7 @@ backend/data/
 
 # Pesos de modelos: se descargan, nunca se versionan
 *.th
+worker/models/
 *.pt
 *.safetensors
 *.ckpt

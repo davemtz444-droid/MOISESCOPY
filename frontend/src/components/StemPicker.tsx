@@ -1,13 +1,16 @@
-import { Check } from "lucide-react";
-import { CHOICES, REST, stemStyle } from "../lib/stems";
+import { AudioLines, Check, Info } from "lucide-react";
+import { CHOICES, describeInstruments, REST, stemStyle } from "../lib/stems";
 
 interface Props {
   value: string[];
   onChange: (stems: string[]) => void;
+  /** Instrumentos reconocidos en la canción. */
+  instruments: string[] | null;
 }
 
 /** Pistas que se quieren por separado. */
-export function StemPicker({ value, onChange }: Props) {
+export function StemPicker({ value, onChange, instruments }: Props) {
+  const heard = describeInstruments(instruments ?? []);
   const rest = CHOICES.filter((name) => !value.includes(name)).map((name) =>
     stemStyle(name).label.toLowerCase(),
   );
@@ -41,11 +44,41 @@ export function StemPicker({ value, onChange }: Props) {
                 {on && <Check size={14} strokeWidth={4} />}
               </span>
               {label}
+              {heard.choices.includes(name) && (
+                <AudioLines size={16} role="img" aria-label="Se oye en la canción" />
+              )}
             </button>
           );
         })}
       </div>
-      <p className="mt-3 max-w-xl text-sm text-dim">
+      <div role="status" className="mt-3 max-w-xl text-sm">
+        {instruments === null ? (
+          <p className="text-dim">
+            Buscando qué instrumentos suenan. Puedes elegir sin esperar.
+          </p>
+        ) : instruments.length === 0 ? (
+          <p className="text-dim">No se reconoció ningún instrumento con claridad.</p>
+        ) : (
+          <>
+            {heard.choices.length > 0 && (
+              <p className="flex items-center gap-1.5 text-dim">
+                <AudioLines size={16} aria-hidden /> Se oye en la canción. Puede haber otros que no se
+                reconocieron.
+              </p>
+            )}
+            {heard.rest && (
+              <p className="mt-2 flex items-start gap-2 rounded-md bg-raised px-3 py-2">
+                <Info size={16} aria-hidden className="mt-0.5 flex-none text-other" />
+                <span>
+                  También parece que hay {heard.rest}. No se puede separar en su propia pista: irá en{" "}
+                  {stemStyle(REST).label}.
+                </span>
+              </p>
+            )}
+          </>
+        )}
+      </div>
+      <p className="mt-2 max-w-xl text-sm text-dim">
         {value.length === 0
           ? "Elige al menos una pista."
           : `Todo lo demás irá junto en ${stemStyle(REST).label}${

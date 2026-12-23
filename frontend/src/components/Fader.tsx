@@ -75,10 +75,13 @@ export function Fader({ label, db, color, onChange }: Props) {
         style={{ top: CAP / 2, bottom: CAP / 2 }}
       />
       <div
-        className="absolute inset-x-1.5 grid place-items-center rounded-[5px] bg-linear-to-b from-[#59635f] via-[#454e4a] to-[#363e3b] shadow-[0_3px_6px_rgb(0_0_0/0.45)]"
+        className="absolute inset-x-1.5 grid place-items-center rounded-[5px] bg-linear-to-b from-[#eef4f9] via-[#c3d1de] to-[#93a8bc] shadow-[0_3px_7px_rgb(0_0_0/0.5)]"
         style={{ height: CAP, top: `calc((100% - ${CAP}px) * ${1 - position})` }}
       >
-        <span className="h-[3px] w-full" style={{ background: `var(${color})` }} />
+        <span
+          className="h-1 w-full"
+          style={{ background: color === "--color-ink" ? "var(--color-console)" : `color-mix(in oklab, var(${color}) 82%, black)` }}
+        />
       </div>
     </div>
   );

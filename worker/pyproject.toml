@@ -5,6 +5,7 @@ description = "Worker de STEMLAB: separa canciones en stems"
 requires-python = ">=3.12"
 dependencies = [
     "demucs>=4.1,<5",
+    "h5py>=3.11,<4",
     "librosa>=0.11,<1",
     "numpy>=2.0",
     "stemlab-api",

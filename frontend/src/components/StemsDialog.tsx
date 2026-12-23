@@ -40,7 +40,7 @@ export function StemsDialog({ track, onSeparate, onClose }: Props) {
       <p className="mt-1 mb-4 text-dim">
         La canción se separa de nuevo y reemplaza las pistas actuales.
       </p>
-      <StemPicker value={stems} onChange={setStems} />
+      <StemPicker value={stems} onChange={setStems} instruments={track.instruments} />
       {error && (
         <p role="alert" className="mt-3 text-sm text-alert">
           {error}

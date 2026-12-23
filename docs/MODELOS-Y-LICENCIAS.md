@@ -52,3 +52,13 @@ sin modelos entrenados: no hereda restricciones de datos. Reconoce acordes mayor
 séptima. En seis canciones sintetizadas con instrumentos sampleados y respuestas conocidas, ya
 separadas con HTDemucs desde un MP3, acertó fundamental y modo en todas; la séptima exacta, entre el
 78 y el 100 %. **No se ha medido con grabaciones comerciales**, donde el acierto será menor.
+
+## Reconocimiento de instrumentos
+
+| Pieza | Uso | Licencia |
+|---|---|---|
+| YAMNet (Google) | Reconoce instrumentos, no los separa | Código y pesos Apache 2.0, según [uno de sus autores](https://groups.google.com/g/audioset-users/c/Ly4guQnlv_o) |
+| h5py | Lee sus pesos | BSD |
+
+La red está reescrita en PyTorch (`worker/src/stemlab_worker/instruments.py`) y carga los pesos
+publicados por Google. Frente a la misma red en TensorFlow, las puntuaciones difieren menos de 0,01.

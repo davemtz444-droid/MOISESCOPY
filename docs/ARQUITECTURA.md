@@ -60,6 +60,19 @@ la canción cancela su separación. Si un stem supera el máximo digital, se ate
 - Las correcciones del usuario se guardan en el navegador. La exportación usa el tono y la
   velocidad originales.
 
+## Reconocimiento de instrumentos (implementado)
+
+- Al subir una canción, el worker separa cuatro fragmentos de 5,3 s con HTDemucs y busca ahí los
+  instrumentos: voz, batería y bajo por el volumen de su pista; los demás, con YAMNet sobre el
+  acompañamiento. En la mezcla sin separar, YAMNet apenas distingue instrumentos.
+- Una separación pedida mientras tanto tiene prioridad. Al terminarla, la lista se afina con la
+  canción entera.
+- Medido con canciones sintetizadas: acierta cuando el instrumento destaca en el acompañamiento y se
+  le escapan los que suenan debajo de otros (un acordeón bajo un saxofón y una guitarra). No distingue
+  la percusión latina de una batería. No se ha medido con grabaciones comerciales.
+- `Track.instruments` es nulo mientras falta y una lista vacía si nada se reconoce con claridad.
+- La interfaz marca los que son una pista posible y avisa de los demás, que van en «Resto».
+
 ## Exportación (implementada)
 
 `POST /v1/tracks/{id}/exports/mix` o `/zip` devuelve un enlace firmado que dura 5 minutos. El

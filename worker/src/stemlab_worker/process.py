@@ -15,6 +15,7 @@ from stemlab_api.storage import Storage
 
 from . import harmony
 from .engine import Engine
+from .instruments import InstrumentDetector
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +36,7 @@ def process(
     storage: Storage,
     tracks: TrackRepository,
     jobs: JobQueue,
+    detector: InstrumentDetector | None = None,
 ) -> None:
     logged = -1
 
@@ -59,7 +61,10 @@ def process(
     # Aquí están todas las pistas del modelo, no solo las pedidas.
     separated = dict(zip(engine.stems, output, strict=True))
     _analyze(track, mix, separated, engine.sample_rate, storage, tracks)
-    del separated
+    if detector:
+        # Con la canción entera separada se afina lo que se vio en los fragmentos.
+        _find_instruments(track, tracks, lambda: detector.find([separated], engine.sample_rate))
+    separated.clear()
     names = [*job.requested, REST_STEM]
     stems = _select(mix, engine, output, job.requested)
     del output
@@ -85,6 +90,38 @@ def analyze_saved(track: Track, storage: Storage, tracks: TrackRepository) -> No
             data = reader.readframes(reader.getnframes())
         stems[name] = audio.from_pcm24(data, 2).T.astype(np.float32)
     _analyze(track, sum(stems.values()), stems, sample_rate, storage, tracks)
+
+
+def preview_instruments(
+    track: Track,
+    engine: Engine,
+    detector: InstrumentDetector,
+    storage: Storage,
+    tracks: TrackRepository,
+    interrupted: Callable[[], bool],
+) -> None:
+    """Reconoce los instrumentos de una canción recién subida, antes de separarla."""
+
+    def find() -> list[str] | None:
+        with storage.local_copy(track.source_key) as source:
+            mix = _decode(source, track, engine.sample_rate)
+        return detector.preview(mix, engine, interrupted)
+
+    _find_instruments(track, tracks, find)
+
+
+def _find_instruments(
+    track: Track, tracks: TrackRepository, find: Callable[[], list[str] | None]
+) -> None:
+    """También es un extra. Si falla se guarda una lista vacía, para no repetirlo sin fin."""
+    try:
+        found = find()
+    except Exception:
+        logger.exception("no se pudieron reconocer los instrumentos track=%s", track.id)
+        found = []
+    if found is not None:
+        logger.info("instrumentos track=%s %s", track.id, ", ".join(found) or "ninguno claro")
+        tracks.set_instruments(track, found)
 
 
 def _analyze(

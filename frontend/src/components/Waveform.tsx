@@ -1,4 +1,4 @@
-import { type PointerEvent, useEffect, useRef, useState } from "react";
+import { type PointerEvent, useEffect, useMemo, useRef, useState } from "react";
 import type { WaveformData } from "../lib/api";
 import { formatTime, resampleMax, rulerTicks } from "../lib/format";
 
@@ -17,7 +17,7 @@ interface Props {
   onSeek: (seconds: number) => void;
 }
 
-function draw(canvas: HTMLCanvasElement, data: WaveformData, colorVar: string) {
+function draw(canvas: HTMLCanvasElement, data: WaveformData, colorVar: string, scale: number) {
   const ratio = window.devicePixelRatio || 1;
   const width = Math.round(canvas.clientWidth * ratio);
   const height = Math.round(canvas.clientHeight * ratio);
@@ -34,13 +34,21 @@ function draw(canvas: HTMLCanvasElement, data: WaveformData, colorVar: string) {
   ] as const) {
     context.globalAlpha = alpha;
     resampleMax(values, width).forEach((value, x) => {
-      const size = Math.max(ratio / 2, value * half);
+      const size = Math.max(ratio / 2, Math.min(1, value * scale) * half);
       context.fillRect(x, half - size, 1, size * 2);
     });
   }
 }
 
-function LaneView({ lane, progress }: { lane: Lane; progress: number }) {
+function LaneView({
+  lane,
+  progress,
+  scale,
+}: {
+  lane: Lane;
+  progress: number;
+  scale: number;
+}) {
   const rest = useRef<HTMLCanvasElement>(null);
   const played = useRef<HTMLCanvasElement>(null);
   const { data, color } = lane;
@@ -48,15 +56,18 @@ function LaneView({ lane, progress }: { lane: Lane; progress: number }) {
   useEffect(() => {
     const canvases = [rest.current!, played.current!];
     const observer = new ResizeObserver(() => {
-      for (const canvas of canvases) draw(canvas, data, color);
+      for (const canvas of canvases) draw(canvas, data, color, scale);
     });
     observer.observe(canvases[0]!);
     return () => observer.disconnect();
-  }, [data, color]);
+  }, [data, color, scale]);
 
   return (
     <div
-      className={`relative min-h-0 flex-1 transition-opacity ${lane.silent ? "opacity-25" : ""}`}
+      className={`relative min-h-0 flex-1 overflow-hidden rounded-md transition-opacity ${lane.silent ? "opacity-30" : ""}`}
+      style={
+        lane.label ? { background: `color-mix(in oklab, var(${color}) 11%, transparent)` } : undefined
+      }
     >
       <canvas ref={rest} className="absolute inset-0 size-full opacity-40" />
       <canvas
@@ -66,8 +77,8 @@ function LaneView({ lane, progress }: { lane: Lane; progress: number }) {
       />
       {lane.label && (
         <span
-          className="absolute top-0.5 left-1 bg-panel/85 px-1 text-xs font-semibold"
-          style={{ color: `var(${color})` }}
+          className="absolute top-1 left-1 rounded-[3px] px-1.5 text-[0.6875rem] leading-4 font-bold text-console"
+          style={{ background: `var(${color})` }}
         >
           {lane.label}
         </span>
@@ -81,6 +92,14 @@ export function Waveform({ lanes, duration, position, onSeek }: Props) {
   const [width, setWidth] = useState(0);
   const [hover, setHover] = useState<number | null>(null);
   const loaded = lanes.length > 0;
+  // La misma ampliación para todas: se ven bien las canciones suaves y se siguen comparando pistas.
+  const scale = useMemo(() => {
+    const loudest = lanes.reduce(
+      (most, lane) => lane.data.peak.reduce((a, b) => Math.max(a, b), most),
+      0,
+    );
+    return loudest > 0 ? Math.min(8, 0.95 / loudest) : 1;
+  }, [lanes]);
 
   useEffect(() => {
     const element = area.current!;
@@ -107,7 +126,7 @@ export function Waveform({ lanes, duration, position, onSeek }: Props) {
         aria-valuemax={Math.round(duration)}
         aria-valuenow={Math.round(position)}
         aria-valuetext={`${formatTime(position)} de ${formatTime(duration)}`}
-        className={`relative flex flex-1 cursor-text touch-pan-y flex-col gap-1.5 rounded-sm ${
+        className={`relative flex flex-1 cursor-text touch-pan-y flex-col gap-1 rounded-sm ${
           lanes.length > 1 ? "min-h-52 tall:lg:min-h-24" : "min-h-24"
         }`}
         onPointerDown={(event) => {
@@ -136,7 +155,7 @@ export function Waveform({ lanes, duration, position, onSeek }: Props) {
         }}
       >
         {lanes.map((lane) => (
-          <LaneView key={lane.name} lane={lane} progress={progress} />
+          <LaneView scale={scale} key={lane.name} lane={lane} progress={progress} />
         ))}
         {loaded && (
           <div

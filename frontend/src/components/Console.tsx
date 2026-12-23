@@ -2,7 +2,7 @@ import { Download, RotateCcw } from "lucide-react";
 import type { ReactNode } from "react";
 import { type Channel, formatDb, isAudible, type Mix } from "../lib/mixer";
 import type { StemPlayer } from "../lib/stemPlayer";
-import { stemStyle } from "../lib/stems";
+import { REST, stemStyle } from "../lib/stems";
 import { Fader, MARKS, markTop } from "./Fader";
 import { Meter } from "./Meter";
 import { PanKnob } from "./PanKnob";
@@ -14,6 +14,8 @@ interface Props {
   onMaster: (db: number) => void;
   onDownload: (name: string) => void;
   onReset: () => void;
+  /** Instrumentos reconocidos dentro de «Resto». */
+  inRest?: string;
 }
 
 // Alturas fijas: así los faders de todos los canales, máster incluido, quedan alineados.
@@ -66,38 +68,54 @@ function Toggle({
 function Strip({
   label,
   color,
+  detail,
   dimmed,
   children,
 }: {
   label: string;
   color: string;
+  /** Lo que se oye dentro, si se sabe. */
+  detail?: string;
   dimmed?: boolean;
   children: ReactNode;
 }) {
   return (
     <section
       aria-label={`Canal ${label}`}
-      className="flex min-w-[4.25rem] flex-1 flex-col items-center gap-2.5 rounded-lg bg-panel px-1.5 pb-2.5 sm:min-w-[7.25rem] sm:px-1.5"
+      className="flex min-w-[4.25rem] flex-1 flex-col items-center gap-2.5 rounded-lg bg-panel p-1.5 pb-2.5 sm:min-w-[7.25rem]"
     >
-      <div className="h-1 w-full flex-none rounded-b-sm" style={{ background: `var(${color})` }} />
       <h3
-        className={`max-w-full flex-none truncate text-[0.8125rem] font-semibold transition-opacity sm:text-base sm:[font-stretch:116%] ${dimmed ? "opacity-45" : ""}`}
+        title={detail}
+        className={`flex h-10 w-full flex-none flex-col items-center justify-center rounded-md px-0.5 leading-tight sm:px-1 transition-colors ${
+          dimmed ? "text-dim" : "text-console"
+        }`}
+        style={{
+          background: dimmed
+            ? `color-mix(in oklab, var(${color}) 18%, var(--color-panel))`
+            : `var(${color})`,
+        }}
       >
-        {label}
+        <span className="max-w-full truncate text-xs font-bold tracking-tight sm:text-base sm:tracking-normal sm:[font-stretch:112%]">
+          {label}
+        </span>
+        {detail && <span className="max-w-full truncate text-[0.6875rem] font-medium">{detail}</span>}
       </h3>
       {children}
     </section>
   );
 }
 
-export function Console({ player, mix, onChannel, onMaster, onDownload, onReset }: Props) {
+export function Console({ player, mix, onChannel, onMaster, onDownload, onReset, inRest }: Props) {
   return (
     <div className="flex h-full gap-1.5 overflow-x-auto sm:gap-2">
       {player.stems.map(({ name }) => {
         const channel = mix.channels[name]!;
         const { label, color } = stemStyle(name);
         return (
-          <Strip key={name} label={label} color={color} dimmed={!isAudible(mix, name)}>
+          <Strip key={name} label={label} color={color}
+            detail={name === REST ? inRest : undefined}
+            dimmed={!isAudible(mix, name)}
+          >
             <div className={CONTROLS}>
               <PanKnob
                 label={label}

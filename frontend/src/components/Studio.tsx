@@ -12,7 +12,7 @@ import {
 } from "../lib/harmony";
 import { isAudible, useMix } from "../lib/mixer";
 import type { StemPlayer } from "../lib/stemPlayer";
-import { stemStyle } from "../lib/stems";
+import { describeInstruments, stemStyle } from "../lib/stems";
 import { usePosition } from "../lib/usePlayer";
 import { ChordRibbon } from "./ChordRibbon";
 import { Console } from "./Console";
@@ -141,6 +141,7 @@ export function Studio({
             onMaster={setMaster}
             onDownload={download}
             onReset={reset}
+            inRest={describeInstruments(track.instruments ?? []).rest}
           />
         )}
       </section>

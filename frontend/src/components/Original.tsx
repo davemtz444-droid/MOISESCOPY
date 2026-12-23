@@ -4,7 +4,7 @@ import type { Track } from "../lib/api";
 import { describeAudio } from "../lib/format";
 import type { OriginalPlayer } from "../lib/player";
 import { usePosition } from "../lib/usePlayer";
-import { CHOICES, DEFAULT_CHOICE } from "../lib/stems";
+import { CHOICES, DEFAULT_CHOICE, describeInstruments } from "../lib/stems";
 import { StemPicker } from "./StemPicker";
 import { Transport } from "./Transport";
 import { Waveform } from "./Waveform";
@@ -122,7 +122,11 @@ function useRemaining(progress: number): string | null {
 
 function SeparationPanel({ track, onSeparate, error, offline }: Omit<Props, "player">) {
   const job = track.separation;
-  const [stems, setStems] = useState(() => job?.requested ?? lastChoice());
+  // Hasta que se toca, sigue lo reconocido en la canción.
+  const [picked, setPicked] = useState<string[] | null>(() => job?.requested ?? null);
+  const heard = describeInstruments(track.instruments ?? []).choices;
+  const [fallback] = useState(lastChoice);
+  const stems = picked ?? (heard.length > 0 ? heard : fallback);
   const active = job?.status === "queued" || job?.status === "processing";
   const failure = error ?? (job?.status === "failed" ? job.error : null);
   const remaining = useRemaining(job?.status === "processing" ? job.progress : 0);
@@ -161,7 +165,7 @@ function SeparationPanel({ track, onSeparate, error, offline }: Omit<Props, "pla
         <>
           <div className="min-w-0 flex-1 basis-72">
             <h2 className="mb-3 text-lg font-semibold">¿Qué pistas quieres por separado?</h2>
-            <StemPicker value={stems} onChange={setStems} />
+            <StemPicker value={stems} onChange={setPicked} instruments={track.instruments} />
             {failure && (
               <p role="alert" className="mt-2 text-sm text-alert">
                 {failure}

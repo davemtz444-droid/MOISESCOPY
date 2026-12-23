@@ -26,3 +26,30 @@ export function orderStems<T extends { name: string }>(stems: T[]): T[] {
   const rank = (name: string) => (ORDER.includes(name) ? ORDER.indexOf(name) : ORDER.length);
   return [...stems].sort((a, b) => rank(a.name) - rank(b.name));
 }
+
+/** Se reconocen, pero ningún modelo los entrega en su propia pista. */
+const HEARD_ONLY: Record<string, string> = {
+  accordion: "acordeón",
+  organ: "órgano",
+  synth: "sintetizador",
+  banjo: "banjo",
+  brass: "metales",
+  sax: "saxofón",
+  strings: "cuerdas",
+  flute: "flauta",
+  clarinet: "clarinete",
+  harmonica: "armónica",
+  marimba: "marimba",
+  harp: "arpa",
+};
+
+const list = new Intl.ListFormat("es", { type: "conjunction" });
+
+/** Reparte lo reconocido: lo que se puede pedir como pista y lo que solo se avisa. */
+export function describeInstruments(found: string[]) {
+  const rest = found.flatMap((name) => HEARD_ONLY[name] ?? []);
+  return {
+    choices: CHOICES.filter((name) => found.includes(name)),
+    rest: rest.length ? list.format(rest) : undefined,
+  };
+}

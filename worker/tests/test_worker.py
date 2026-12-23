@@ -17,10 +17,11 @@ from stemlab_api.storage import open_local
 
 from stemlab_worker import harmony
 from stemlab_worker.engine import EnginePool
+from stemlab_worker.instruments import InstrumentDetector
 from stemlab_worker.main import WorkerSettings, run_next
 from stemlab_worker.measure import save_threads
 from stemlab_worker.power import set_power_saving
-from stemlab_worker.process import analyze_saved, write_wav
+from stemlab_worker.process import analyze_saved, preview_instruments, write_wav
 
 MODELS = Path(__file__).parent.parent / "models"
 
@@ -396,3 +397,65 @@ def test_songs_from_before_get_their_chords(world, track):
     # Un tono fijo no tiene pulso: queda resuelto y no se vuelve a intentar.
     assert world.get(track).json()["harmony"] == "failed"
     assert repository.next_without_harmony() is None
+
+
+class FakeDetector:
+    """Doble de prueba: comprueba cuándo se busca, no qué se oye."""
+
+    def __init__(self, preview=("drums",)):
+        self.result = preview
+
+    def preview(self, mix, engine, interrupted):
+        return None if interrupted() else list(self.result)
+
+    def find(self, separated, sample_rate):
+        assert list(separated[0]) == ["other", "vocals"]
+        return ["vocals", "accordion"]
+
+
+def preview(world, track, detector, interrupted=lambda: False):
+    pending = world.repository.next_without_instruments()
+    assert pending.id in track
+    args = (detector, world.storage, world.repository, interrupted)
+    preview_instruments(pending, SplitEngine(), *args)
+
+
+def test_instruments_are_previewed_then_refined(world, track):
+    assert world.get(track).json()["instruments"] is None
+    preview(world, track, FakeDetector(), interrupted=lambda: True)
+    assert world.get(track).json()["instruments"] is None
+    preview(world, track, FakeDetector())
+    assert world.get(track).json()["instruments"] == ["drums"]
+    assert world.repository.next_without_instruments() is None
+
+    assert not world.repository.has_queued()
+    world.post(f"{track}/separate", json=VOICE)
+    assert world.repository.has_queued()
+    run_next(lambda _: SplitEngine(), world.storage, world.repository, FakeDetector())
+    assert world.get(track).json()["instruments"] == ["vocals", "accordion"]
+
+
+def test_failing_to_find_instruments_is_not_repeated(world, track):
+    preview(world, track, None)  # Falla al usarse.
+    assert world.get(track).json()["instruments"] == []
+    assert world.repository.next_without_instruments() is None
+
+
+@pytest.mark.skipif(not (MODELS / "yamnet.h5").exists(), reason="faltan los pesos de YAMNet")
+def test_detector_handles_silence_and_very_short_audio():
+    detector = InstrumentDetector(MODELS)
+    for samples in (100, 4000, 44100 * 3):
+        stems = {
+            name: np.zeros((2, samples), np.float32)
+            for name in ("drums", "bass", "other", "vocals")
+        }
+        assert detector.find([stems], 44100) == []
+
+
+def test_old_library_gains_instruments_without_losing_songs(world, track):
+    path = world.root.parent / "stemlab.db"
+    with sqlite3.connect(path) as db:
+        db.execute("ALTER TABLE tracks DROP COLUMN instruments")
+    repository = SqliteTrackRepository(path)
+    assert world.get(track).json()["instruments"] is None
+    assert repository.next_without_instruments().id in track

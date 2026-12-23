@@ -39,9 +39,10 @@ class EnginePool:
     def __call__(self, requested: Sequence[str]) -> Engine:
         from .htdemucs import HTDemucsEngine
 
-        for weights in self._catalog:
-            if set(requested) <= set(weights.stems):
-                if weights.name not in self._loaded:
-                    self._loaded[weights.name] = HTDemucsEngine(weights, self._models_dir)
-                return self._loaded[weights.name]
+        for model in self._catalog:
+            if set(requested) <= set(model.stems):
+                name = model.weights.name
+                if name not in self._loaded:
+                    self._loaded[name] = HTDemucsEngine(model, self._models_dir)
+                return self._loaded[name]
         raise ValueError(f"Ningún modelo separa {', '.join(requested)}")

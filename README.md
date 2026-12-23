@@ -1,10 +1,15 @@
-# STEMLAB
+# Pistea
 
 Plataforma web de separación musical con IA. Proyecto independiente: no comparte código,
 infraestructura ni datos con ningún otro.
 
 **Estado:** funciona en local. Se suben canciones, se eligen las pistas (voz, batería, bajo,
-guitarra o teclado), se separan de verdad con HTDemucs y se mezclan en una consola con faders. Todavía no hay cuentas ni nube.
+guitarra o teclado), se separan de verdad con HTDemucs y se mezclan en una consola con faders. Al
+subir una canción, reconoce qué instrumentos suenan: marca los que puede separar y avisa de los
+demás. Todavía no hay cuentas ni nube.
+
+El nombre visible es Pistea; los paquetes y variables internos conservan el original, `stemlab`,
+para no romper instalaciones existentes.
 
 > Los pesos de HTDemucs no tienen licencia comercial clara. Lee
 > [modelos y licencias](docs/MODELOS-Y-LICENCIAS.md) antes de publicar o cobrar.
@@ -26,7 +31,7 @@ Comprueba los requisitos, instala las dependencias y arranca todo. Al terminar m
 dirección que hay que abrir, normalmente <http://localhost:5173>. Se cierra con Ctrl+C. No funciona en Mac con Intel, que PyTorch ya no admite.
 
 Si la separación va lenta, `node iniciar.mjs --medir` prueba varias configuraciones en ese equipo y
-guarda la más rápida. Conviene cerrar antes STEMLAB.
+guarda la más rápida. Conviene cerrar antes Pistea.
 
 ### Por partes, para desarrollar
 

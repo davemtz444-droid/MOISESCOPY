@@ -7,23 +7,23 @@
 @theme {
   --font-sans: "Archivo Variable", system-ui, sans-serif;
 
-  /* Consola: grafito con un punto verde, como la pintura de una mesa de mezclas. */
-  --color-console: #1b1f1e;
-  --color-panel: #252a29;
-  --color-raised: #323937;
-  --color-line: #3b4340;
-  --color-ink: #eeeee6;
-  --color-dim: #a5ada8;
-  --color-wave: #66706b;
-  --color-alert: #f0957f;
+  /* Azul petróleo profundo: deja que brillen los colores de los canales. */
+  --color-console: #0b1724;
+  --color-panel: #122335;
+  --color-raised: #1d344b;
+  --color-line: #2a4763;
+  --color-ink: #f2f7fb;
+  --color-dim: #9db4c8;
+  --color-wave: #55718b;
+  --color-alert: #ff8a75;
 
   /* Reservados para los stems: ningún otro elemento usa estos colores. */
-  --color-vocals: #e5a84b;
-  --color-drums: #d9694f;
-  --color-bass: #6b96dc;
-  --color-guitar: #b487e0;
-  --color-piano: #e58fb0;
-  --color-other: #76b08a;
+  --color-vocals: #ffc53d;
+  --color-drums: #ff6f59;
+  --color-bass: #4fa8ff;
+  --color-guitar: #b694ff;
+  --color-piano: #ff94c9;
+  --color-other: #3dd6a3;
 }
 
 @layer base {

@@ -18,8 +18,9 @@ from stemlab_api.repository import SqliteTrackRepository
 from stemlab_api.storage import Storage, open_local
 
 from .engine import EnginePool
+from .instruments import InstrumentDetector
 from .power import set_power_saving
-from .process import Cancelled, ChooseEngine, analyze_saved, process
+from .process import Cancelled, ChooseEngine, analyze_saved, preview_instruments, process
 
 logger = logging.getLogger("stemlab_worker")
 
@@ -38,7 +39,10 @@ class WorkerSettings(BaseSettings):
 
 
 def run_next(
-    choose: ChooseEngine, storage: Storage, repository: SqliteTrackRepository
+    choose: ChooseEngine,
+    storage: Storage,
+    repository: SqliteTrackRepository,
+    detector: InstrumentDetector | None = None,
 ) -> Job | None:
     """Procesa un trabajo. Devuelve None si la cola está vacía."""
     job = repository.claim(datetime.now(UTC) - ABANDONED, MAX_ATTEMPTS)
@@ -46,7 +50,7 @@ def run_next(
         return None
     logger.info("separando track=%s intento=%d", job.track_id, job.attempts)
     try:
-        process(job, choose, storage, repository, repository)
+        process(job, choose, storage, repository, repository, detector)
         logger.info("terminado track=%s", job.track_id)
     except Cancelled:
         logger.info("cancelado track=%s", job.track_id)
@@ -73,6 +77,12 @@ def main() -> None:
         torch.set_num_threads(settings.threads)
     engines = EnginePool(settings.models_dir)
     engines(["vocals"])  # El habitual se carga ya; el otro, cuando se pida.
+    try:
+        detector = InstrumentDetector(settings.models_dir)
+    except Exception:
+        # Sin conexión la primera vez, por ejemplo. Separar no depende de esto.
+        logger.exception("no se pudo preparar el reconocimiento de instrumentos")
+        detector = None
     # En local hay un solo worker: lo que siga en curso es de una sesión anterior.
     if resumed := repository.requeue_interrupted():
         logger.info("separaciones interrumpidas que se retoman: %d", resumed)
@@ -82,7 +92,19 @@ def main() -> None:
         signal.signal(name, lambda *_: stop.set())
     logger.info("esperando trabajos")
     while not stop.is_set():
-        if run_next(engines, storage, repository):
+        if run_next(engines, storage, repository, detector):
+            continue
+        if detector and (pending := repository.next_without_instruments()):
+            logger.info("reconociendo instrumentos track=%s", pending.id)
+            # Una separación pedida mientras tanto tiene prioridad.
+            preview_instruments(
+                pending,
+                engines(["vocals"]),
+                detector,
+                storage,
+                repository,
+                lambda: stop.is_set() or repository.has_queued(),
+            )
             continue
         # Sin nada en cola, se completan las canciones de antes de existir los acordes.
         if pending := repository.next_without_harmony():

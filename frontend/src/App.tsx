@@ -59,7 +59,8 @@ export function App() {
 
   // Consulta el progreso mientras haya separaciones en curso.
   const separating = tracks?.some(
-    ({ separation: job, harmony }) =>
+    ({ separation: job, harmony, instruments }) =>
+      instruments === null ||
       job?.status === "queued" ||
       job?.status === "processing" ||
       // Las canciones separadas antes de existir los acordes se analizan solas.
@@ -83,7 +84,7 @@ export function App() {
         (all) =>
           all?.map((t) => {
             const job = jobs.get(t.id);
-            return job ? { ...t, separation: job.separation, harmony: job.harmony } : t;
+            return job ? { ...t, separation: job.separation, harmony: job.harmony, instruments: job.instruments } : t;
           }) ?? null,
       );
       timer = window.setTimeout(poll, 1500);
@@ -189,7 +190,7 @@ export function App() {
       <header className="flex items-center justify-between gap-4 px-4 py-3 sm:px-6">
         <span className="flex items-center gap-3">
           <Mark />
-          <span className="wide text-lg font-bold">STEMLAB</span>
+          <span className="text-2xl font-extrabold tracking-tight [font-stretch:125%]">Pistea</span>
         </span>
         {limits && !isEmpty && (
           <button type="button" className="btn btn-primary" onClick={pick}>
@@ -221,8 +222,11 @@ export function App() {
         ) : (
           <>
             {isEmpty ? (
-              <div className="flex flex-1 flex-col items-start justify-center gap-6 bg-panel px-4 py-12 sm:rounded-lg sm:px-8 lg:px-16">
-                <h1 className="wide max-w-xl text-4xl leading-tight font-semibold text-balance sm:text-6xl">
+              <div className="relative flex flex-1 flex-col items-start justify-center gap-6 overflow-hidden bg-panel px-4 py-12 sm:rounded-lg sm:px-8 lg:px-16">
+                <div className="pointer-events-none absolute top-1/2 -right-16 hidden -translate-y-1/2 lg:block xl:right-20">
+                  <Mark width={460} />
+                </div>
+                <h1 className="wide relative max-w-xl text-4xl leading-tight font-semibold text-balance sm:text-6xl">
                   Suelta aquí tu primera canción
                 </h1>
                 <button type="button" className="btn btn-primary" onClick={pick}>

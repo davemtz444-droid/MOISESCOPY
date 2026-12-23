@@ -14,6 +14,8 @@ export interface Track {
   separation: Separation | null;
   /** Vacío mientras no se han analizado los acordes. */
   harmony: "ready" | "failed" | null;
+  /** Instrumentos reconocidos. Vacío mientras no se han buscado. */
+  instruments: string[] | null;
 }
 
 export interface Key {
