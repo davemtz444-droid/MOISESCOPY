@@ -12,7 +12,7 @@ import numpy as np
 import torch
 from torch import nn
 
-from .engine import Engine
+from .engine import Engine, Progress
 from .weights import Weights, ensure_weights
 
 WEIGHTS = Weights(
@@ -157,7 +157,11 @@ class InstrumentDetector:
         return found
 
     def preview(
-        self, mix: np.ndarray, engine: Engine, interrupted: Callable[[], bool]
+        self,
+        mix: np.ndarray,
+        engine: Engine,
+        interrupted: Callable[[], bool],
+        on_progress: Progress,
     ) -> list[str] | None:
         """Reconoce los instrumentos a partir de fragmentos. None si se interrumpe."""
         length = int(_EXCERPT_SECONDS * engine.sample_rate)
@@ -169,6 +173,7 @@ class InstrumentDetector:
                 return None
             output = engine.separate(mix[:, start : start + length], lambda _: None)
             separated.append(dict(zip(engine.stems, output, strict=True)))
+            on_progress(len(separated) / len(starts))
         return self.find(separated, engine.sample_rate)
 
 

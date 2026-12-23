@@ -84,7 +84,7 @@ export function App() {
         (all) =>
           all?.map((t) => {
             const job = jobs.get(t.id);
-            return job ? { ...t, separation: job.separation, harmony: job.harmony, instruments: job.instruments } : t;
+            return job ? { ...t, separation: job.separation, harmony: job.harmony, instruments: job.instruments, listening: job.listening } : t;
           }) ?? null,
       );
       timer = window.setTimeout(poll, 1500);

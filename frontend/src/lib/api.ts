@@ -16,6 +16,8 @@ export interface Track {
   harmony: "ready" | "failed" | null;
   /** Instrumentos reconocidos. Vacío mientras no se han buscado. */
   instruments: string[] | null;
+  /** Avance de 0 a 1 mientras se buscan; vacío si espera su turno. */
+  listening: number | null;
 }
 
 export interface Key {

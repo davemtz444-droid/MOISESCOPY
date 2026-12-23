@@ -103,9 +103,15 @@ def preview_instruments(
     """Reconoce los instrumentos de una canción recién subida, antes de separarla."""
 
     def find() -> list[str] | None:
+        tracks.set_listening(track, 0)
         with storage.local_copy(track.source_key) as source:
             mix = _decode(source, track, engine.sample_rate)
-        return detector.preview(mix, engine, interrupted)
+        found = detector.preview(
+            mix, engine, interrupted, lambda done: tracks.set_listening(track, done)
+        )
+        if found is None:
+            tracks.set_listening(track, None)  # Vuelve a esperar su turno.
+        return found
 
     _find_instruments(track, tracks, find)
 

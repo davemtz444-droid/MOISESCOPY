@@ -1,5 +1,5 @@
 import { AudioLines, Play, Trash2 } from "lucide-react";
-import type { Separation, Track } from "../lib/api";
+import type { Track } from "../lib/api";
 import { formatTime } from "../lib/format";
 import { Mark } from "./Mark";
 
@@ -11,7 +11,9 @@ interface Props {
   onDelete: (track: Track) => void;
 }
 
-function statusText(job: Separation | null): string {
+function statusText({ separation: job, instruments, listening }: Track): string {
+  const separating = job?.status === "queued" || job?.status === "processing";
+  if (!separating && instruments === null && listening !== null) return "Detectando instrumentos";
   switch (job?.status) {
     case "queued":
       return "En espera";
@@ -61,7 +63,7 @@ export function Library({ tracks, currentId, playing, onSelect, onDelete }: Prop
                     job?.status === "failed" ? "text-alert" : "text-dim"
                   }`}
                 >
-                  {statusText(job)}
+                  {statusText(track)}
                 </span>
               </span>
               <span className="text-sm text-dim tabular-nums">

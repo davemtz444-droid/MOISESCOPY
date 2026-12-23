@@ -165,7 +165,7 @@ function SeparationPanel({ track, onSeparate, error, offline }: Omit<Props, "pla
         <>
           <div className="min-w-0 flex-1 basis-72">
             <h2 className="mb-3 text-lg font-semibold">¿Qué pistas quieres por separado?</h2>
-            <StemPicker value={stems} onChange={setPicked} instruments={track.instruments} />
+            <StemPicker value={stems} onChange={setPicked} instruments={track.instruments} listening={track.listening} />
             {failure && (
               <p role="alert" className="mt-2 text-sm text-alert">
                 {failure}

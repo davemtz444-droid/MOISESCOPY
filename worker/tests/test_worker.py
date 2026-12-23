@@ -402,10 +402,12 @@ def test_songs_from_before_get_their_chords(world, track):
 class FakeDetector:
     """Doble de prueba: comprueba cuándo se busca, no qué se oye."""
 
-    def __init__(self, preview=("drums",)):
-        self.result = preview
+    def __init__(self, preview=("drums",), look=None):
+        self.result, self.look = preview, look
 
-    def preview(self, mix, engine, interrupted):
+    def preview(self, mix, engine, interrupted, on_progress):
+        on_progress(0.5)
+        self.seen = self.look() if self.look else None
         return None if interrupted() else list(self.result)
 
     def find(self, separated, sample_rate):
@@ -424,7 +426,11 @@ def test_instruments_are_previewed_then_refined(world, track):
     assert world.get(track).json()["instruments"] is None
     preview(world, track, FakeDetector(), interrupted=lambda: True)
     assert world.get(track).json()["instruments"] is None
-    preview(world, track, FakeDetector())
+    assert world.get(track).json()["listening"] is None
+    detector = FakeDetector(look=lambda: world.get(track).json()["listening"])
+    preview(world, track, detector)
+    assert detector.seen == 0.5
+    assert world.get(track).json()["listening"] is None
     assert world.get(track).json()["instruments"] == ["drums"]
     assert world.repository.next_without_instruments() is None
 

@@ -105,6 +105,8 @@ class Track(BaseModel):
     harmony: HarmonyStatus | None = None
     # Instrumentos reconocidos. Los de `StemChoice` se pueden separar; los demás solo se avisan.
     instruments: list[str] | None = None
+    # Avance de 0 a 1 mientras se buscan; vacío si espera su turno.
+    listening: float | None = None
 
     # Todo objeto cuelga del propietario: las reglas de acceso en la nube
     # pueden aplicarse por prefijo.

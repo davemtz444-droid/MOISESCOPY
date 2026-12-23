@@ -23,6 +23,7 @@ class TrackRepository(Protocol):
     def set_harmony(self, track: Track, status: HarmonyStatus) -> None: ...
     def next_without_harmony(self) -> Track | None: ...
     def set_instruments(self, track: Track, found: list[str]) -> None: ...
+    def set_listening(self, track: Track, progress: float | None) -> None: ...
     def next_without_instruments(self) -> Track | None: ...
 
 
@@ -48,7 +49,8 @@ CREATE TABLE IF NOT EXISTS tracks (
     updated_at TEXT NOT NULL,
     audio TEXT,
     harmony TEXT,
-    instruments TEXT
+    instruments TEXT,
+    listening REAL
 );
 CREATE INDEX IF NOT EXISTS tracks_by_owner ON tracks (owner_id, created_at DESC);
 CREATE TABLE IF NOT EXISTS jobs (
@@ -94,9 +96,9 @@ class SqliteTrackRepository:
                 db.execute(_ADD_REQUESTED)
             # Y las anteriores a los análisis de acordes y de instrumentos.
             columns = {row["name"] for row in db.execute("PRAGMA table_info(tracks)")}
-            for name in ("harmony", "instruments"):
+            for name, kind in (("harmony", "TEXT"), ("instruments", "TEXT"), ("listening", "REAL")):
                 if name not in columns:
-                    db.execute(f"ALTER TABLE tracks ADD COLUMN {name} TEXT")
+                    db.execute(f"ALTER TABLE tracks ADD COLUMN {name} {kind}")
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
@@ -242,8 +244,13 @@ class SqliteTrackRepository:
     def set_instruments(self, track: Track, found: list[str]) -> None:
         with self._connect() as db:
             db.execute(
-                "UPDATE tracks SET instruments = ? WHERE id = ?", (json.dumps(found), track.id)
+                "UPDATE tracks SET instruments = ?, listening = NULL WHERE id = ?",
+                (json.dumps(found), track.id),
             )
+
+    def set_listening(self, track: Track, progress: float | None) -> None:
+        with self._connect() as db:
+            db.execute("UPDATE tracks SET listening = ? WHERE id = ?", (progress, track.id))
 
     def next_without_instruments(self) -> Track | None:
         with self._connect() as db:
@@ -319,6 +326,7 @@ class SqliteTrackRepository:
     def requeue_interrupted(self) -> int:
         """Devuelve a la cola lo que quedó a medias. Solo es válido con un único worker."""
         with self._connect() as db:
+            db.execute("UPDATE tracks SET listening = NULL WHERE listening IS NOT NULL")
             return db.execute(
                 "UPDATE jobs SET status = ?, progress = 0, updated_at = ? WHERE status = ?",
                 (JobStatus.QUEUED, _now(), JobStatus.PROCESSING),
