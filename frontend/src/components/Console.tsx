@@ -122,7 +122,7 @@ export function Console({ player, mix, onChannel, onMaster, onDownload, onReset 
               />
               </div>
             </div>
-            <div className="flex min-h-36 flex-1 justify-center gap-1 sm:gap-1.5">
+            <div className="flex min-h-24 flex-1 justify-center gap-1 sm:gap-1.5">
               <Scale />
               <Fader
                 label={label}
@@ -161,7 +161,7 @@ export function Console({ player, mix, onChannel, onMaster, onDownload, onReset 
             <RotateCcw size={18} />
           </button>
         </div>
-        <div className="flex min-h-36 flex-1 justify-center gap-1 sm:gap-1.5">
+        <div className="flex min-h-24 flex-1 justify-center gap-1 sm:gap-1.5">
           <Scale />
           <Fader label="máster" db={mix.master} color="--color-ink" onChange={onMaster} />
           <Meter player={player} color="--color-ink" />
