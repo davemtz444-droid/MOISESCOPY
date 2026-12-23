@@ -6,6 +6,7 @@ from ..auth import User, current_user
 from ..models import (
     CreatedTrack,
     CreateTrack,
+    Harmony,
     Limits,
     MixExport,
     MixRequest,
@@ -52,6 +53,11 @@ def get_track(track_id: str, user: CurrentUser, service: Service) -> Track:
 @router.post("/tracks/{track_id}/complete")
 def complete_track(track_id: str, user: CurrentUser, service: Service) -> Track:
     return service.complete(user, track_id)
+
+
+@router.get("/tracks/{track_id}/harmony")
+def get_harmony(track_id: str, user: CurrentUser, service: Service) -> Harmony:
+    return service.harmony(user, track_id)
 
 
 @router.get("/tracks/{track_id}/waveform")

@@ -14,6 +14,8 @@ from .errors import AppError, Conflict, InvalidAudio, NotFound, TooLarge
 from .models import (
     CreatedTrack,
     CreateTrack,
+    Harmony,
+    HarmonyStatus,
     JobStatus,
     Limits,
     MixExport,
@@ -170,6 +172,12 @@ class TrackService:
             )
             for name in track.separation.stems
         ]
+
+    def harmony(self, user: User, track_id: str) -> Harmony:
+        track = self._separated(user, track_id)
+        if track.harmony is not HarmonyStatus.READY:
+            raise NotFound("Los acordes de esta canción no están disponibles.")
+        return Harmony.model_validate_json(self._storage.read(track.harmony_key))
 
     # --- Exportación ---
     # Se pide con autenticación un enlace firmado y breve; el navegador lo abre como

@@ -2,7 +2,7 @@
 @import "@fontsource-variable/archivo/wdth.css";
 
 /* Con altura suficiente el reproductor queda fijo y solo se desplaza la biblioteca. */
-@custom-variant tall (@media (min-height: 660px));
+@custom-variant tall (@media (min-height: 760px));
 
 @theme {
   --font-sans: "Archivo Variable", system-ui, sans-serif;

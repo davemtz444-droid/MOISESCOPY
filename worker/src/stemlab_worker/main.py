@@ -19,7 +19,7 @@ from stemlab_api.storage import Storage, open_local
 
 from .engine import EnginePool
 from .power import set_power_saving
-from .process import Cancelled, ChooseEngine, process
+from .process import Cancelled, ChooseEngine, analyze_saved, process
 
 logger = logging.getLogger("stemlab_worker")
 
@@ -82,7 +82,13 @@ def main() -> None:
         signal.signal(name, lambda *_: stop.set())
     logger.info("esperando trabajos")
     while not stop.is_set():
-        if run_next(engines, storage, repository) is None:
+        if run_next(engines, storage, repository):
+            continue
+        # Sin nada en cola, se completan las canciones de antes de existir los acordes.
+        if pending := repository.next_without_harmony():
+            logger.info("analizando acordes track=%s", pending.id)
+            analyze_saved(pending, storage, repository)
+        else:
             stop.wait(settings.poll_seconds)
 
 

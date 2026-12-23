@@ -47,6 +47,19 @@ de ciclo de vida del bucket.
 Si un worker muere, otro retoma el trabajo a los 10 minutos, con un máximo de 3 intentos. Eliminar
 la canción cancela su separación. Si un stem supera el máximo digital, se atenúan todos por igual.
 
+## Acordes, tempo y tono (implementado)
+
+- El worker analiza la canción al separarla: pulso con la batería; acordes con el instrumental sin
+  batería ni voz, y el bajo para la fundamental. Se guarda en `harmony.json` y se sirve en
+  `GET /v1/tracks/{id}/harmony`. Si falla, la separación no se ve afectada.
+- Las canciones separadas antes de existir el análisis se completan solas cuando la cola está vacía.
+- Velocidad: cada tramo se reproduce más rápido o lento y después se corrige el tono en un
+  AudioWorklet. La batería va por un camino aparte que no se transpone. En valores originales, ese
+  proceso queda fuera y el audio no se altera.
+- El metrónomo se programa en el reloj de audio, compensando la latencia, y no pasa por el máster.
+- Las correcciones del usuario se guardan en el navegador. La exportación usa el tono y la
+  velocidad originales.
+
 ## Exportación (implementada)
 
 `POST /v1/tracks/{id}/exports/mix` o `/zip` devuelve un enlace firmado que dura 5 minutos. El

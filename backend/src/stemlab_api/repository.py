@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Protocol
 
-from .models import AudioInfo, Job, JobStatus, Track, TrackStatus
+from .models import AudioInfo, HarmonyStatus, Job, JobStatus, Track, TrackStatus
 
 
 class TrackRepository(Protocol):
@@ -20,6 +20,8 @@ class TrackRepository(Protocol):
     def finish_analysis(self, owner_id: str, track_id: str, audio: AudioInfo) -> bool: ...
     def delete(self, owner_id: str, track_id: str) -> None: ...
     def list_unfinished(self, before: datetime) -> list[Track]: ...
+    def set_harmony(self, track: Track, status: HarmonyStatus) -> None: ...
+    def next_without_harmony(self) -> Track | None: ...
 
 
 class JobQueue(Protocol):
@@ -42,7 +44,8 @@ CREATE TABLE IF NOT EXISTS tracks (
     status TEXT NOT NULL,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
-    audio TEXT
+    audio TEXT,
+    harmony TEXT
 );
 CREATE INDEX IF NOT EXISTS tracks_by_owner ON tracks (owner_id, created_at DESC);
 CREATE TABLE IF NOT EXISTS jobs (
@@ -86,6 +89,10 @@ class SqliteTrackRepository:
             columns = {row["name"] for row in db.execute("PRAGMA table_info(jobs)")}
             if "requested" not in columns:
                 db.execute(_ADD_REQUESTED)
+            # Y las anteriores al análisis de acordes.
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(tracks)")}
+            if "harmony" not in columns:
+                db.execute("ALTER TABLE tracks ADD COLUMN harmony TEXT")
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
@@ -123,7 +130,9 @@ class SqliteTrackRepository:
     def add(self, track: Track) -> None:
         with self._connect() as db:
             db.execute(
-                "INSERT INTO tracks VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)",
+                """INSERT INTO tracks (id, owner_id, title, extension, size_bytes, status,
+                                       created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     track.id,
                     track.owner_id,
@@ -205,6 +214,21 @@ class SqliteTrackRepository:
                 (TrackStatus.READY, _stamp(before)),
             ).fetchall()
         return [self._track(row) for row in rows]
+
+    def set_harmony(self, track: Track, status: HarmonyStatus) -> None:
+        with self._connect() as db:
+            db.execute("UPDATE tracks SET harmony = ? WHERE id = ?", (status, track.id))
+
+    def next_without_harmony(self) -> Track | None:
+        """Canción ya separada que falta por analizar: las de antes de existir el análisis."""
+        with self._connect() as db:
+            row = db.execute(
+                """SELECT tracks.* FROM tracks JOIN jobs ON jobs.track_id = tracks.id
+                   WHERE jobs.status = ? AND tracks.harmony IS NULL
+                   ORDER BY tracks.created_at DESC LIMIT 1""",
+                (JobStatus.SUCCEEDED,),
+            ).fetchone()
+            return self._with_jobs(db, row["owner_id"], [self._track(row)])[0] if row else None
 
     # --- Cola de separaciones ---
 

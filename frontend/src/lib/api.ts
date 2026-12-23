@@ -12,6 +12,31 @@ export interface Track {
     channels: number;
   } | null;
   separation: Separation | null;
+  /** Vacío mientras no se han analizado los acordes. */
+  harmony: "ready" | "failed" | null;
+}
+
+export interface Key {
+  /** 0 es Do. */
+  tonic: number;
+  mode: "major" | "minor";
+}
+
+export interface Chord {
+  /** Índices de `beats`; `end` no se incluye. */
+  start: number;
+  end: number;
+  root: number;
+  quality: "maj" | "min" | "7" | "min7";
+}
+
+export interface Harmony {
+  /** Segundos. */
+  beats: number[];
+  meter: number;
+  downbeat: number;
+  key: Key;
+  chords: Chord[];
 }
 
 export interface Separation {
@@ -88,6 +113,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 export const getLimits = () => request<Limits>("/v1/limits");
 export const listTracks = () => request<Track[]>("/v1/tracks");
 export const getWaveform = (id: string) => request<WaveformData>(`/v1/tracks/${id}/waveform`);
+export const getHarmony = (id: string) => request<Harmony>(`/v1/tracks/${id}/harmony`);
 export const deleteTrack = (id: string) =>
   request<void>(`/v1/tracks/${id}`, { method: "DELETE" });
 

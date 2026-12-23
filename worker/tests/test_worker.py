@@ -15,11 +15,12 @@ from stemlab_api.main import create_app
 from stemlab_api.repository import SqliteTrackRepository
 from stemlab_api.storage import open_local
 
+from stemlab_worker import harmony
 from stemlab_worker.engine import EnginePool
 from stemlab_worker.main import WorkerSettings, run_next
 from stemlab_worker.measure import save_threads
 from stemlab_worker.power import set_power_saving
-from stemlab_worker.process import write_wav
+from stemlab_worker.process import analyze_saved, write_wav
 
 MODELS = Path(__file__).parent.parent / "models"
 
@@ -333,3 +334,65 @@ def test_htdemucs_separates_bass_from_the_rest(world, track):
 
     assert level("bass", 80) > 10 * level("bass", 900)
     assert level("other", 900) > 10 * level("other", 80)
+
+
+def song(bpm, chords, meter=4, rate=44100):
+    """Bombo, bajo y acordes sintéticos con respuestas conocidas."""
+    beat = 60 / bpm
+    length = int((len(chords) * meter + 1) * beat * rate)
+    drums, bass, pads = np.zeros((3, length))
+
+    def add(track, start, seconds, wave_at):
+        t = np.arange(int(seconds * rate)) / rate
+        at = int(start * rate)
+        track[at : at + len(t)] += wave_at(t)[: length - at]
+
+    def tone(note):
+        hz = 440 * 2 ** ((note - 69) / 12)
+        return lambda t: sum(np.sin(2 * np.pi * hz * k * t) / k for k in (1, 2, 3)) * np.exp(-2 * t)
+
+    for bar, (root, intervals) in enumerate(chords):
+        for i in range(meter):
+            level = 1.0 if i == 0 else 0.5
+            hit = lambda t, v=level: v * np.sin(2 * np.pi * 60 * t) * np.exp(-30 * t)  # noqa: E731
+            add(drums, (bar * meter + i) * beat, 0.2, hit)
+        add(bass, bar * meter * beat, meter * beat, tone(36 + root))
+        for interval in intervals:
+            add(pads, bar * meter * beat, meter * beat, tone(60 + (root + interval) % 12))
+    return [np.stack([x, x]).astype(np.float32) * 0.2 for x in (drums, bass, pads)]
+
+
+def test_reads_tempo_meter_key_and_chords():
+    major, minor, seventh = (0, 4, 7), (0, 3, 7), (0, 4, 7, 10)
+    progression = [(0, major), (9, minor), (5, major), (7, seventh)] * 3 + [(0, major)]
+    drums, bass, pads = song(100, progression)
+    result = harmony.analyze(pads + bass, drums, bass, 44100)
+    beats = np.array(result.beats)
+    assert np.median(np.diff(beats)) == pytest.approx(0.6, abs=0.01)
+    assert (result.meter, result.key.tonic, result.key.mode) == (4, 0, "major")
+    # Un pulso puede sobrar al principio: se busca el acorde por el segundo en que suena.
+    for bar, (root, intervals) in enumerate(progression):
+        beat = int(np.searchsorted(beats, (bar * 4 + 1.5) * 0.6)) - 1
+        chord = next(c for c in result.chords if c.start <= beat < c.end)
+        names = {major: "maj", minor: "min", seventh: "7"}
+        assert (chord.root, chord.quality) == (root, names[intervals])
+
+
+def test_silence_has_no_harmony():
+    silence = np.zeros((2, 44100 * 5), np.float32)
+    assert harmony.analyze(silence, silence, None, 44100) is None
+
+
+def test_songs_from_before_get_their_chords(world, track):
+    separated(world, track)
+    with sqlite3.connect(world.root.parent / "stemlab.db") as db:
+        db.execute("ALTER TABLE tracks DROP COLUMN harmony")
+    repository = SqliteTrackRepository(world.root.parent / "stemlab.db")
+    assert world.get(track).json()["harmony"] is None
+    assert world.get(f"{track}/harmony").status_code == 404
+    pending = repository.next_without_harmony()
+    assert pending.separation.stems == ["vocals", "other"]
+    analyze_saved(pending, world.storage, repository)
+    # Un tono fijo no tiene pulso: queda resuelto y no se vuelve a intentar.
+    assert world.get(track).json()["harmony"] == "failed"
+    assert repository.next_without_harmony() is None

@@ -9,10 +9,11 @@ from pathlib import Path
 
 import numpy as np
 from stemlab_api import audio
-from stemlab_api.models import REST_STEM, Job, Track
+from stemlab_api.models import REST_STEM, HarmonyStatus, Job, Track
 from stemlab_api.repository import JobQueue, TrackRepository
 from stemlab_api.storage import Storage
 
+from . import harmony
 from .engine import Engine
 
 logger = logging.getLogger(__name__)
@@ -54,6 +55,11 @@ def process(
     logger.info("audio leído track=%s, empieza el modelo", job.track_id)
     report(0)
     output = engine.separate(mix, lambda p: report(p * _SEPARATION_SHARE))
+    logger.info("analizando acordes track=%s", job.track_id)
+    # Aquí están todas las pistas del modelo, no solo las pedidas.
+    separated = dict(zip(engine.stems, output, strict=True))
+    _analyze(track, mix, separated, engine.sample_rate, storage, tracks)
+    del separated
     names = [*job.requested, REST_STEM]
     stems = _select(mix, engine, output, job.requested)
     del output
@@ -68,6 +74,41 @@ def process(
         if tracks.get(job.owner_id, job.track_id) is None:
             storage.delete_prefix(track.prefix)
         raise
+
+
+def analyze_saved(track: Track, storage: Storage, tracks: TrackRepository) -> None:
+    """Analiza una canción separada antes de que existiera el análisis, con sus pistas."""
+    stems = {}
+    for name in track.separation.stems:
+        with storage.open(track.stem_key(name)) as file, wave.open(file) as reader:
+            sample_rate = reader.getframerate()
+            data = reader.readframes(reader.getnframes())
+        stems[name] = audio.from_pcm24(data, 2).T.astype(np.float32)
+    _analyze(track, sum(stems.values()), stems, sample_rate, storage, tracks)
+
+
+def _analyze(
+    track: Track,
+    mix: np.ndarray,
+    stems: dict[str, np.ndarray],
+    sample_rate: int,
+    storage: Storage,
+    tracks: TrackRepository,
+) -> None:
+    """Los acordes son un extra: si fallan, la separación sigue adelante."""
+    status = HarmonyStatus.FAILED
+    try:
+        harmonic = mix.copy()
+        for name in ("drums", "vocals"):
+            if name in stems:
+                harmonic -= stems[name]
+        result = harmony.analyze(harmonic, stems.get("drums", mix), stems.get("bass"), sample_rate)
+        if result:
+            storage.write(track.harmony_key, result.model_dump_json().encode())
+            status = HarmonyStatus.READY
+    except Exception:
+        logger.exception("no se pudieron analizar los acordes track=%s", track.id)
+    tracks.set_harmony(track, status)
 
 
 def _decode(path: Path, track: Track, sample_rate: int) -> np.ndarray:

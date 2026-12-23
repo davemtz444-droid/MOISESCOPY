@@ -1,13 +1,23 @@
 import { ListMusic, Share } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
-import { getStems, type Track } from "../lib/api";
+import { type ComponentProps, type ReactNode, useEffect, useMemo, useState } from "react";
+import { getHarmony, getStems, type Harmony, type Track } from "../lib/api";
 import { describeAudio } from "../lib/format";
+import {
+  bpmOf,
+  buildGrid,
+  speller,
+  timeChords,
+  usePractice,
+  usePreferences,
+} from "../lib/harmony";
 import { isAudible, useMix } from "../lib/mixer";
 import type { StemPlayer } from "../lib/stemPlayer";
 import { stemStyle } from "../lib/stems";
 import { usePosition } from "../lib/usePlayer";
+import { ChordRibbon } from "./ChordRibbon";
 import { Console } from "./Console";
 import { ExportDialog } from "./ExportDialog";
+import { PracticeBar } from "./PracticeBar";
 import { StemsDialog } from "./StemsDialog";
 import { Transport } from "./Transport";
 import { type Lane, Waveform } from "./Waveform";
@@ -29,6 +39,39 @@ export function Studio({
   const [downloadError, setDownloadError] = useState<string | null>(null);
 
   useEffect(() => player.setMix(mix), [player, mix]);
+
+  const [practice, setPractice] = usePractice(track.id);
+  const [preferences, setPreferences] = usePreferences();
+  const [harmony, setHarmony] = useState<Harmony | null>(null);
+  const [harmonyError, setHarmonyError] = useState(false);
+  useEffect(() => {
+    if (track.harmony !== "ready") return;
+    let active = true;
+    getHarmony(track.id).then(
+      (result) => active && setHarmony(result),
+      () => active && setHarmonyError(true),
+    );
+    return () => {
+      active = false;
+    };
+  }, [track.id, track.harmony]);
+
+  const grid = useMemo(() => harmony && buildGrid(harmony, practice), [harmony, practice]);
+  const duration = track.audio?.duration_seconds ?? 0;
+  const chords = useMemo(() => harmony && timeChords(harmony, duration), [harmony, duration]);
+  const spelling = useMemo(
+    () => harmony && speller(harmony.key, practice.semitones, preferences.notation),
+    [harmony, practice.semitones, preferences.notation],
+  );
+
+  const { semitones, speed } = practice;
+  useEffect(() => player.setPlayback({ semitones, speed }), [player, semitones, speed]);
+  useEffect(() => player.setGrid(grid), [player, grid]);
+  const { metronome, volume, countIn } = preferences;
+  useEffect(
+    () => player.setMetronome({ on: metronome, volume, countIn }),
+    [player, metronome, volume, countIn],
+  );
 
   const { stems } = player;
   const lanes = useMemo(
@@ -58,14 +101,38 @@ export function Studio({
   return (
     <div className="flex h-full flex-col gap-3">
       <section aria-label="Pistas" className="flex min-h-0 flex-1 flex-col gap-3 bg-panel px-4 py-4 sm:rounded-lg sm:px-5">
-        <StudioTimeline track={track} player={player} lanes={lanes} onExport={() => setExporting(true)} onChoose={() => setChoosing(true)} />
+        <StudioTimeline
+          track={track}
+          player={player}
+          lanes={lanes}
+          onExport={() => setExporting(true)}
+          onChoose={() => setChoosing(true)}
+          toolbar={
+            <PracticeBar
+              practice={practice}
+              onPractice={setPractice}
+              preferences={preferences}
+              onPreferences={setPreferences}
+              keyName={spelling?.key ?? null}
+              bpm={grid && bpmOf(grid)}
+              meter={grid?.meter ?? null}
+            />
+          }
+          chords={
+            grid && chords && spelling
+              ? { grid, chords, names: spelling }
+              : harmonyError || track.harmony === "failed"
+                ? "No se pudieron detectar los acordes de esta canción."
+                : "Analizando los acordes. Puedes escuchar mientras tanto."
+          }
+        />
       </section>
       {downloadError && (
         <p role="alert" className="px-4 text-sm text-alert">
           {downloadError}
         </p>
       )}
-      <section aria-label="Consola" className="h-[30rem] flex-none px-2 sm:h-[26rem] sm:px-0 tall:lg:h-[48%]">
+      <section aria-label="Consola" className="h-[30rem] flex-none px-2 sm:h-[26rem] sm:px-0 tall:lg:h-[44%]">
         {stems.length > 0 && (
           <Console
             player={player}
@@ -81,7 +148,11 @@ export function Studio({
         <StemsDialog track={track} onSeparate={onSeparate} onClose={() => setChoosing(false)} />
       )}
       {exporting && (
-        <ExportDialog track={track} mix={mix} onClose={() => setExporting(false)} />
+        <ExportDialog
+          track={track}
+          mix={mix}
+          altered={semitones !== 0 || speed !== 1}
+          onClose={() => setExporting(false)} />
       )}
     </div>
   );
@@ -94,12 +165,16 @@ function StudioTimeline({
   lanes,
   onExport,
   onChoose,
+  toolbar,
+  chords,
 }: {
   track: Track;
   player: StemPlayer;
   lanes: Lane[];
   onExport: () => void;
   onChoose: () => void;
+  toolbar: ReactNode;
+  chords: string | Pick<ComponentProps<typeof ChordRibbon>, "grid" | "chords" | "names">;
 }) {
   const position = usePosition(player);
   return (
@@ -131,6 +206,14 @@ function StudioTimeline({
           <span className="hidden sm:inline">Exportar</span>
         </button>
       </Transport>
+      {toolbar}
+      {typeof chords === "string" ? (
+        <p role="status" className="text-sm text-dim">
+          {chords}
+        </p>
+      ) : (
+        <ChordRibbon {...chords} position={position} onSeek={(seconds) => player.seek(seconds)} />
+      )}
       <Waveform
         lanes={lanes}
         duration={track.audio?.duration_seconds ?? 0}

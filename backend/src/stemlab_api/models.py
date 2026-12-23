@@ -2,6 +2,7 @@
 
 from datetime import datetime
 from enum import StrEnum
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -62,6 +63,33 @@ class Job(BaseModel):
     updated_at: datetime
 
 
+class Key(BaseModel):
+    tonic: int = Field(ge=0, lt=12)  # 0 es Do.
+    mode: Literal["major", "minor"]
+
+
+class Chord(BaseModel):
+    """De `start` a `end` (sin incluirlo), en índices de `Harmony.beats`."""
+
+    start: int
+    end: int
+    root: int = Field(ge=0, lt=12)
+    quality: Literal["maj", "min", "7", "min7"]
+
+
+class Harmony(BaseModel):
+    beats: list[float]  # Segundos.
+    meter: int
+    downbeat: int  # Primer pulso que abre un compás.
+    key: Key
+    chords: list[Chord]
+
+
+class HarmonyStatus(StrEnum):
+    READY = "ready"
+    FAILED = "failed"
+
+
 class Track(BaseModel):
     id: str
     owner_id: str = Field(exclude=True)
@@ -73,6 +101,8 @@ class Track(BaseModel):
     updated_at: datetime
     audio: AudioInfo | None = None
     separation: Job | None = None
+    # Vacío mientras no se ha analizado.
+    harmony: HarmonyStatus | None = None
 
     # Todo objeto cuelga del propietario: las reglas de acceso en la nube
     # pueden aplicarse por prefijo.
@@ -87,6 +117,10 @@ class Track(BaseModel):
     @property
     def waveform_key(self) -> str:
         return f"{self.prefix}/waveform.json"
+
+    @property
+    def harmony_key(self) -> str:
+        return f"{self.prefix}/harmony.json"
 
     @property
     def stems_prefix(self) -> str:

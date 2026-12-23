@@ -7,13 +7,15 @@ import { exportSettings, type Mix } from "../lib/mixer";
 interface Props {
   track: Track;
   mix: Mix;
+  /** Se está oyendo con otro tono o velocidad. */
+  altered: boolean;
   onClose: () => void;
 }
 
 /** WAV estéreo de 24 bits a 44,1 kHz. */
 const BYTES_PER_SECOND = 44100 * 6;
 
-export function ExportDialog({ track, mix, onClose }: Props) {
+export function ExportDialog({ track, mix, altered, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [busy, setBusy] = useState<"mix" | "zip" | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -73,7 +75,9 @@ export function ExportDialog({ track, mix, onClose }: Props) {
           detail={
             silent
               ? "Ahora mismo no suena ningún canal."
-              : `Un WAV igual que suena en la consola, ${formatSize(size)}`
+              : altered
+                ? `Un WAV con tus faders, en el tono y la velocidad originales, ${formatSize(size)}`
+                : `Un WAV igual que suena en la consola, ${formatSize(size)}`
           }
           busy={busy === "mix"}
           disabled={busy !== null || silent}

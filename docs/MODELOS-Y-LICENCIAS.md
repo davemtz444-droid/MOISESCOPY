@@ -38,3 +38,17 @@ El motor intercambiable permite cualquiera de las tres sin rehacer el producto.
 - **Python:** MIT, BSD, Apache-2.0, PSF-2.0 y MPL-2.0 (`certifi`, solo en pruebas).
 - **FFmpeg:** LGPL o GPL según la compilación. Se ejecuta como programa aparte. Si se distribuye en
   una imagen, hay que cumplir la licencia de esa compilación.
+
+## Acordes, tempo y tono
+
+| Pieza | Uso | Licencia |
+|---|---|---|
+| librosa | Pulso y espectro para leer acordes | ISC |
+| soxr (la usa librosa) | Remuestreo | LGPL 2.1, como biblioteca aparte |
+| Signalsmith Stretch | Velocidad y tono en el navegador | MIT |
+
+La lectura de acordes, compás y tonalidad es código propio (`worker/src/stemlab_worker/harmony.py`),
+sin modelos entrenados: no hereda restricciones de datos. Reconoce acordes mayores, menores y de
+séptima. En seis canciones sintetizadas con instrumentos sampleados y respuestas conocidas, ya
+separadas con HTDemucs desde un MP3, acertó fundamental y modo en todas; la séptima exacta, entre el
+78 y el 100 %. **No se ha medido con grabaciones comerciales**, donde el acierto será menor.

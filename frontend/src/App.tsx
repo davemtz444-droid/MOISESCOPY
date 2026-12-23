@@ -8,6 +8,7 @@ import { Studio } from "./components/Studio";
 import { UploadList } from "./components/UploadList";
 import { deleteTrack, getLimits, type Limits, listTracks, separateTrack, type Track } from "./lib/api";
 import { formatSize } from "./lib/format";
+import { forgetPractice } from "./lib/harmony";
 import { forgetMix } from "./lib/mixer";
 import { StemPlayer } from "./lib/stemPlayer";
 import { usePlayer } from "./lib/usePlayer";
@@ -58,7 +59,11 @@ export function App() {
 
   // Consulta el progreso mientras haya separaciones en curso.
   const separating = tracks?.some(
-    ({ separation: job }) => job?.status === "queued" || job?.status === "processing",
+    ({ separation: job, harmony }) =>
+      job?.status === "queued" ||
+      job?.status === "processing" ||
+      // Las canciones separadas antes de existir los acordes se analizan solas.
+      (job?.status === "succeeded" && harmony === null),
   );
   const [offline, setOffline] = useState(false);
   useEffect(() => {
@@ -72,12 +77,14 @@ export function App() {
       if (!active) return;
       failures = next ? 0 : failures + 1;
       setOffline(failures >= 3);
-      const jobs = new Map(next?.map((track) => [track.id, track.separation]));
+      const jobs = new Map(next?.map((track) => [track.id, track]));
       // Solo se actualizan los trabajos: no debe pisar cargas o borrados simultáneos.
       setTracks(
         (all) =>
-          all?.map((t) => (jobs.has(t.id) ? { ...t, separation: jobs.get(t.id) ?? null } : t)) ??
-          null,
+          all?.map((t) => {
+            const job = jobs.get(t.id);
+            return job ? { ...t, separation: job.separation, harmony: job.harmony } : t;
+          }) ?? null,
       );
       timer = window.setTimeout(poll, 1500);
     };
@@ -113,12 +120,23 @@ export function App() {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.code !== "Space" || event.repeat) return;
-      if ((event.target as HTMLElement).closest("button, input, dialog")) return;
+      const target = event.target as HTMLElement;
+      if (target.closest("button, input:not([type=range]), dialog")) return;
       event.preventDefault();
       toggle?.();
     };
+    // Tras un clic de ratón, el botón no retiene el foco: espacio siempre es reproducir.
+    // Quien navega con el teclado sí lo conserva (`detail` es 0).
+    const onClick = (event: MouseEvent) => {
+      const button = (event.target as HTMLElement).closest("button");
+      if (event.detail > 0 && button && !button.closest("dialog")) button.blur();
+    };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("click", onClick);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("click", onClick);
+    };
   }, [toggle]);
 
   // Se puede soltar un archivo en cualquier punto de la ventana.
@@ -156,6 +174,7 @@ export function App() {
     await deleteTrack(track.id);
     setTracks((all) => all?.filter((t) => t.id !== track.id) ?? null);
     forgetMix(track.id);
+    forgetPractice(track.id);
     if (currentId === track.id) setCurrentId(undefined);
   };
 
