@@ -1,4 +1,5 @@
 // Arranca STEMLAB completo en local: node iniciar.mjs
+// Con --medir, busca la configuración más rápida para este equipo y termina.
 // Comprueba los requisitos, instala lo que falte y lanza la API, el motor y la web.
 import { spawn, spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, openSync, readFileSync } from "node:fs";
@@ -112,6 +113,11 @@ if (!existsSync(join(root, "frontend", "node_modules")))
   install("Preparando la web", "frontend", "npm", ["ci"]);
 if (!existsSync(join(root, "worker", ".env")))
   copyFileSync(join(root, "worker", ".env.example"), join(root, "worker", ".env"));
+
+if (process.argv.includes("--medir")) {
+  install("Midiendo la velocidad", "worker", "uv", ["run", "--no-sync", "stemlab-measure"]);
+  process.exit(0);
+}
 
 console.log("\n> Arrancando");
 log = openSync(LOG, "w");

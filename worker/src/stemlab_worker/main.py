@@ -9,6 +9,8 @@ import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import torch
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from stemlab_api.config import Settings
 from stemlab_api.models import Job
@@ -16,6 +18,7 @@ from stemlab_api.repository import SqliteTrackRepository
 from stemlab_api.storage import Storage, open_local
 
 from .engine import EnginePool
+from .power import set_power_saving
 from .process import Cancelled, ChooseEngine, process
 
 logger = logging.getLogger("stemlab_worker")
@@ -30,6 +33,8 @@ class WorkerSettings(BaseSettings):
 
     models_dir: Path = Path("./models")
     poll_seconds: float = 1
+    # Sin valor, decide PyTorch. `stemlab-measure` busca el más rápido y lo guarda en .env.
+    threads: int | None = Field(default=None, ge=1)
 
 
 def run_next(
@@ -62,6 +67,10 @@ def main() -> None:
             "Arranca antes la API y copia .env.example a .env."
         )
     storage, repository = open_local(shared)
+    if set_power_saving(False):
+        logger.info("ahorro de energía de Windows desactivado para el motor")
+    if settings.threads:
+        torch.set_num_threads(settings.threads)
     engines = EnginePool(settings.models_dir)
     engines(["vocals"])  # El habitual se carga ya; el otro, cuando se pida.
     # En local hay un solo worker: lo que siga en curso es de una sesión anterior.

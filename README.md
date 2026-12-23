@@ -25,6 +25,9 @@ node iniciar.mjs
 Comprueba los requisitos, instala las dependencias y arranca todo. Al terminar muestra la
 dirección que hay que abrir, normalmente <http://localhost:5173>. Se cierra con Ctrl+C. No funciona en Mac con Intel, que PyTorch ya no admite.
 
+Si la separación va lenta, `node iniciar.mjs --medir` prueba varias configuraciones en ese equipo y
+guarda la más rápida. Conviene cerrar antes STEMLAB.
+
 ### Por partes, para desarrollar
 
 Terminal 1, API en el puerto 8000:

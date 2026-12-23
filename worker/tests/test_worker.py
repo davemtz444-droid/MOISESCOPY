@@ -1,6 +1,7 @@
 import io
 import sqlite3
 import subprocess
+import sys
 import wave
 import zipfile
 from datetime import UTC, datetime, timedelta
@@ -15,7 +16,9 @@ from stemlab_api.repository import SqliteTrackRepository
 from stemlab_api.storage import open_local
 
 from stemlab_worker.engine import EnginePool
-from stemlab_worker.main import run_next
+from stemlab_worker.main import WorkerSettings, run_next
+from stemlab_worker.measure import save_threads
+from stemlab_worker.power import set_power_saving
 from stemlab_worker.process import write_wav
 
 MODELS = Path(__file__).parent.parent / "models"
@@ -234,6 +237,24 @@ def test_restarting_resumes_interrupted_work(world, track):
     assert queue.requeue_interrupted() == 1
     assert run(world, SplitEngine())
     assert world.get(track).json()["separation"]["status"] == "succeeded"
+
+
+def test_measured_threads_are_saved_without_losing_settings(tmp_path):
+    env = tmp_path / ".env"
+    env.write_text("# datos\nSTEMLAB_DATA_DIR=x\nSTEMLAB_WORKER_THREADS=2\n", encoding="utf-8")
+    save_threads(env, 6)
+    assert env.read_text(encoding="utf-8").splitlines() == [
+        "# datos",
+        "STEMLAB_DATA_DIR=x",
+        "STEMLAB_WORKER_THREADS=6",
+    ]
+    assert WorkerSettings(_env_file=env).threads == 6
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="solo existe en Windows")
+def test_windows_accepts_the_power_mode():
+    assert set_power_saving(True)
+    assert set_power_saving(False)
 
 
 def test_wav_header_is_44_bytes(tmp_path):
