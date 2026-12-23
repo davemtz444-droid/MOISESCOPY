@@ -1,0 +1,26 @@
+# Secretos
+.env
+.env.*
+!.env.example
+*service-account*.json
+
+# Python
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+
+# Datos locales: audio de usuarios y base de datos
+backend/data/
+
+# Pesos de modelos: se descargan, nunca se versionan
+*.th
+*.pt
+*.safetensors
+*.ckpt
+
+# Node
+node_modules/
+dist/
+*.tsbuildinfo

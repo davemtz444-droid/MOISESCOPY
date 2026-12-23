@@ -1,0 +1,107 @@
+@import "tailwindcss";
+@import "@fontsource-variable/archivo/wdth.css";
+
+/* Con altura suficiente el reproductor queda fijo y solo se desplaza la biblioteca. */
+@custom-variant tall (@media (min-height: 600px));
+
+@theme {
+  --font-sans: "Archivo Variable", system-ui, sans-serif;
+
+  /* Consola: grafito con un punto verde, como la pintura de una mesa de mezclas. */
+  --color-console: #1b1f1e;
+  --color-panel: #252a29;
+  --color-raised: #323937;
+  --color-line: #3b4340;
+  --color-ink: #eeeee6;
+  --color-dim: #a5ada8;
+  --color-wave: #66706b;
+  --color-alert: #f0957f;
+
+  /* Reservados para los stems: ningún otro elemento usa estos colores. */
+  --color-vocals: #e5a84b;
+  --color-drums: #d9694f;
+  --color-bass: #6b96dc;
+  --color-other: #76b08a;
+}
+
+@layer base {
+  html {
+    color-scheme: dark;
+    background: var(--color-console);
+  }
+
+  body {
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    overflow-wrap: anywhere;
+  }
+
+  button:not(:disabled) {
+    cursor: pointer;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-ink);
+    outline-offset: 2px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after {
+      transition-duration: 0.01ms !important;
+      animation-duration: 0.01ms !important;
+    }
+  }
+}
+
+@utility wide {
+  font-stretch: 116%;
+}
+
+@utility btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: 2.75rem;
+  padding-inline: 1rem;
+  border-radius: 0.5rem;
+  font-weight: 600;
+  font-size: 0.9375rem;
+  white-space: nowrap;
+  transition: background-color 120ms;
+}
+
+@utility btn-primary {
+  background: var(--color-ink);
+  color: var(--color-console);
+  &:hover {
+    background: #fff;
+  }
+}
+
+@utility btn-quiet {
+  background: var(--color-raised);
+  &:hover {
+    background: var(--color-line);
+  }
+}
+
+@utility icon-btn {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: 0.5rem;
+  color: var(--color-dim);
+  transition:
+    background-color 120ms,
+    color 120ms;
+  &:hover {
+    background: var(--color-raised);
+    color: var(--color-ink);
+  }
+}

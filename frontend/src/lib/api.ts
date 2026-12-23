@@ -1,0 +1,123 @@
+export interface Track {
+  id: string;
+  title: string;
+  size_bytes: number;
+  status: "uploading" | "analyzing" | "ready";
+  created_at: string;
+  audio: {
+    format: string;
+    codec: string;
+    duration_seconds: number;
+    sample_rate: number;
+    channels: number;
+  } | null;
+}
+
+export interface WaveformData {
+  peak: number[];
+  rms: number[];
+}
+
+export interface Limits {
+  extensions: string[];
+  max_upload_bytes: number;
+  max_duration_seconds: number;
+}
+
+interface SignedRequest {
+  method: string;
+  url: string;
+  headers: Record<string, string>;
+}
+
+export class ApiError extends Error {
+  /** `retryable` es falso cuando repetir la misma petición daría el mismo resultado. */
+  constructor(
+    message: string,
+    readonly retryable = true,
+  ) {
+    super(message);
+  }
+}
+
+const BASE = import.meta.env.VITE_API_URL ?? "";
+const OFFLINE = "No se pudo conectar con el servidor. Comprueba tu conexión e inténtalo de nuevo.";
+
+/** El almacenamiento local firma rutas relativas; el de la nube, URLs completas. */
+const resolve = (url: string) => (url.startsWith("/") ? BASE + url : url);
+
+function errorFrom(status: number, body: string): ApiError {
+  try {
+    const message = JSON.parse(body)?.error?.message;
+    if (typeof message === "string") return new ApiError(message, status !== 413 && status !== 422);
+  } catch {
+    // La respuesta no viene de la API (un proxy, por ejemplo).
+  }
+  return new ApiError(status >= 500 ? OFFLINE : `El servidor rechazó la petición (${status}).`);
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(BASE + path, init);
+  } catch (error) {
+    if (init?.signal?.aborted) throw error;
+    throw new ApiError(OFFLINE);
+  }
+  if (!response.ok) throw errorFrom(response.status, await response.text());
+  return response.status === 204 ? (undefined as T) : response.json();
+}
+
+export const getLimits = () => request<Limits>("/v1/limits");
+export const listTracks = () => request<Track[]>("/v1/tracks");
+export const getWaveform = (id: string) => request<WaveformData>(`/v1/tracks/${id}/waveform`);
+export const deleteTrack = (id: string) =>
+  request<void>(`/v1/tracks/${id}`, { method: "DELETE" });
+
+export async function getPlaybackUrl(id: string): Promise<string> {
+  return resolve((await request<SignedRequest>(`/v1/tracks/${id}/playback`)).url);
+}
+
+/** Pide una URL firmada, sube el archivo directamente y confirma para que se valide. */
+export async function uploadTrack(
+  file: File,
+  signal: AbortSignal,
+  onProgress: (sent: number) => void,
+): Promise<Track> {
+  const { track, upload } = await request<{ track: Track; upload: SignedRequest }>("/v1/tracks", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ filename: file.name, size_bytes: file.size }),
+    signal,
+  });
+  try {
+    await send(upload, file, signal, onProgress);
+    return await request<Track>(`/v1/tracks/${track.id}/complete`, { method: "POST", signal });
+  } catch (error) {
+    // Libera lo ya subido. Si también falla, el servidor purga las cargas abandonadas.
+    deleteTrack(track.id).catch(() => {});
+    throw error;
+  }
+}
+
+/** XMLHttpRequest porque fetch no informa del progreso de subida. */
+function send(
+  upload: SignedRequest,
+  file: File,
+  signal: AbortSignal,
+  onProgress: (sent: number) => void,
+): Promise<void> {
+  return new Promise((done, fail) => {
+    if (signal.aborted) return fail(new ApiError("Carga cancelada."));
+    const xhr = new XMLHttpRequest();
+    xhr.open(upload.method, resolve(upload.url));
+    for (const [name, value] of Object.entries(upload.headers)) xhr.setRequestHeader(name, value);
+    xhr.upload.onprogress = (event) => onProgress(event.loaded);
+    xhr.onload = () =>
+      xhr.status < 300 ? done() : fail(errorFrom(xhr.status, xhr.responseText));
+    xhr.onerror = () => fail(new ApiError("Se interrumpió la carga. Inténtalo de nuevo."));
+    xhr.onabort = () => fail(new ApiError("Carga cancelada."));
+    signal.addEventListener("abort", () => xhr.abort(), { once: true });
+    xhr.send(file);
+  });
+}
