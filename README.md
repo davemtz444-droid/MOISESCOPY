@@ -18,6 +18,15 @@ otros con HTDemucs, y se mezclan en una consola con faders. Todavía no hay cuen
 
 ## Arrancar en local
 
+```bash
+node iniciar.mjs
+```
+
+Comprueba los requisitos, instala las dependencias y arranca todo en <http://localhost:5173>. Se
+cierra con Ctrl+C. No funciona en Mac con Intel, que PyTorch ya no admite.
+
+### Por partes, para desarrollar
+
 Terminal 1, API en el puerto 8000:
 
 ```bash
